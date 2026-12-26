@@ -164,8 +164,8 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
     },
     {
       id: 'ortho',
-      label: '90° Ortho Lock',
-      hint: 'Straight 90° walls (Shift for free angle)',
+      label: 'Smart 90° Wall Snap',
+      hint: 'Auto-snaps near 90° (±14°); tilt further for free angles',
       active: orthoEnabled,
       onToggle: toggleOrtho,
     },

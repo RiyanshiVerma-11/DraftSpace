@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { FURNITURE_MATERIALS } from './materials3d.ts';
+import {
+  buildCompoundStairAssembly,
+  type ResolvedStairAssembly,
+} from '../core/stairs.ts';
 import type { FurnitureItem } from '../types/floorplan.ts';
 
 function box(
@@ -252,23 +256,125 @@ export function buildFurnitureMesh3D(item: FurnitureItem): THREE.Group {
     return g;
   }
 
-  if (id === 'stairs-straight') {
-    const steps = 11;
-    const stepD = d / steps;
-    const stepH = h / steps;
-    for (let i = 0; i < steps; i++) {
-      const sh = stepH * (i + 1);
-      const sz = d / 2 - stepD * (i + 0.5);
-      g.add(box(w - 0.04, sh, stepD + 0.01, matWoodOak, 0, sh / 2, sz));
-    }
-    // Side handrail
-    const rail = box(0.04, 0.05, Math.hypot(d, h), matWoodDark, -w / 2 + 0.02, h / 2 + 0.45, 0);
-    rail.rotation.x = Math.atan2(h, d);
-    g.add(rail);
-    return g;
+  if (id.startsWith('stairs')) {
+    // Standalone staircase fallback (Scene3DView uses buildStairAssemblyMesh3D directly for joined stairs)
+    const asm = buildCompoundStairAssembly({ ...item, x: 0, y: 0, rotationDeg: 0 });
+    return buildStairAssemblyMesh3D(asm);
   }
 
   // Fallback
   g.add(box(w, h, d, matWoodOak, 0, h / 2, 0));
   return g;
+}
+
+/**
+ * Builds a complete multi-flight 3D staircase assembly in world X/Z (meters)
+ * with continuous elevation steps, landings, stringers, posts, and handrails.
+ */
+export function buildStairAssemblyMesh3D(asm: ResolvedStairAssembly): THREE.Group {
+  const root = new THREE.Group();
+
+  const customMeta =
+    asm.materialId && asm.materialId !== 'default'
+      ? FURNITURE_MATERIALS.find((m) => m.id === asm.materialId)
+      : null;
+  const treadMat = customMeta
+    ? new THREE.MeshStandardMaterial({
+        color: new THREE.Color(customMeta.swatchHex),
+        roughness: customMeta.roughness,
+      })
+    : matWoodOak;
+
+  for (const flight of asm.flights) {
+    const fg = new THREE.Group();
+    fg.position.set(flight.center.x * 0.001, 0, flight.center.y * 0.001);
+    fg.rotation.y = -(flight.rotationDeg * Math.PI) / 180;
+
+    const w = Math.max(0.25, flight.widthMm * 0.001);
+    const run = Math.max(0.25, flight.runLengthMm * 0.001);
+    const y0 = Math.max(0, flight.baseElevMm * 0.001);
+    const y1 = Math.max(y0 + 0.15, flight.topElevMm * 0.001);
+    const deltaH = y1 - y0;
+    const steps = Math.max(2, flight.stepCount);
+    const stepD = run / steps;
+    const stepH = deltaH / steps;
+    const isGroundFlight = y0 < 0.05;
+
+    for (let i = 0; i < steps; i++) {
+      const topY = y0 + stepH * (i + 1);
+      const sz = run / 2 - stepD * (i + 0.5);
+      if (isGroundFlight) {
+        fg.add(box(w - 0.05, topY, stepD + 0.012, treadMat, 0, topY / 2, sz));
+      } else {
+        const slabH = Math.max(stepH + 0.05, 0.15);
+        fg.add(
+          box(w - 0.05, slabH, stepD + 0.025, treadMat, 0, topY - slabH / 2, sz)
+        );
+      }
+    }
+
+    // Sloped side stringers
+    const slopeLen = Math.hypot(run, deltaH);
+    const pitch = Math.atan2(deltaH, run);
+    for (const side of [-1, 1]) {
+      const stringer = box(
+        0.04,
+        0.14,
+        slopeLen,
+        matWoodDark,
+        side * (w / 2 - 0.02),
+        (y0 + y1) / 2 - 0.05,
+        0
+      );
+      stringer.rotation.x = pitch;
+      fg.add(stringer);
+    }
+
+    // Handrail + posts along left side
+    const railX = -w / 2 + 0.025;
+    const railH = 0.78;
+    const rail = box(
+      0.04,
+      0.045,
+      slopeLen,
+      matWoodDark,
+      railX,
+      (y0 + y1) / 2 + railH,
+      0
+    );
+    rail.rotation.x = pitch;
+    fg.add(rail);
+    fg.add(box(0.045, railH, 0.045, matWoodDark, railX, y0 + railH / 2, run / 2 - 0.04));
+    fg.add(box(0.045, railH, 0.045, matWoodDark, railX, y1 + railH / 2, -run / 2 + 0.04));
+
+    root.add(fg);
+  }
+
+  for (const land of asm.landings) {
+    const lg = new THREE.Group();
+    lg.position.set(land.center.x * 0.001, 0, land.center.y * 0.001);
+    lg.rotation.y = -(land.rotationDeg * Math.PI) / 180;
+
+    const lw = Math.max(0.25, land.widthMm * 0.001);
+    const ld = Math.max(0.25, land.depthMm * 0.001);
+    const elev = Math.max(0.18, land.elevMm * 0.001);
+    const deckThick = Math.min(0.16, elev);
+
+    lg.add(box(lw, deckThick, ld, treadMat, 0, elev - deckThick / 2, 0));
+
+    // Corner support posts under elevated landing
+    const postH = elev - deckThick;
+    if (postH > 0.05) {
+      const px = Math.max(0.05, lw / 2 - 0.05);
+      const pz = Math.max(0.05, ld / 2 - 0.05);
+      lg.add(box(0.065, postH, 0.065, matWoodDark, -px, postH / 2, -pz));
+      lg.add(box(0.065, postH, 0.065, matWoodDark, px, postH / 2, -pz));
+      lg.add(box(0.065, postH, 0.065, matWoodDark, -px, postH / 2, pz));
+      lg.add(box(0.065, postH, 0.065, matWoodDark, px, postH / 2, pz));
+    }
+
+    root.add(lg);
+  }
+
+  return root;
 }

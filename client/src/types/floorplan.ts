@@ -231,6 +231,9 @@ export interface FurnitureItem {
   heightMm: number;
   rotationDeg: number;
   materialId?: FurnitureMaterialId;
+  stairTurn?: 'left' | 'right';
+  stairFlightWidthMm?: number;
+  stairReverse?: boolean;
 }
 
 export interface FloorPlanProject {

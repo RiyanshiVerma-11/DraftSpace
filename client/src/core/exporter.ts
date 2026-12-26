@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import { renderFloorPlan2D } from '../canvas/renderer2d.ts';
 import { getMiteredWallPolygons } from './geometry.ts';
 import { computePlotMetrics } from './plotGenerator.ts';
+import { resolveFloorStairAssemblies } from './stairs.ts';
 import { formatArea, formatLength } from './units.ts';
 import type { FloorPlanProject } from '../types/floorplan.ts';
 
@@ -132,14 +133,32 @@ export function buildFloorPlanSvg(project: FloorPlanProject): string {
     })
     .join('\n');
 
-  const furnEls = furniture
-    .map(
-      (f) =>
-        `<g transform="translate(${f.x}, ${f.y}) rotate(${f.rotationDeg})">
+  const { assemblies: stairAsms, consumedIds: stairIds } =
+    resolveFloorStairAssemblies(furniture);
+  const furnEls = [
+    ...furniture
+      .filter((f) => !stairIds.has(f.id))
+      .map(
+        (f) =>
+          `<g transform="translate(${f.x}, ${f.y}) rotate(${f.rotationDeg})">
           <rect x="${-f.widthMm / 2}" y="${-f.depthMm / 2}" width="${f.widthMm}" height="${f.depthMm}" fill="#f1f5f9" stroke="#64748b" stroke-width="25" />
         </g>`
-    )
-    .join('\n');
+      ),
+    ...stairAsms.flatMap((asm) => [
+      ...asm.landings.map(
+        (l) =>
+          `<g transform="translate(${l.center.x}, ${l.center.y}) rotate(${l.rotationDeg})">
+          <rect x="${-l.widthMm / 2}" y="${-l.depthMm / 2}" width="${l.widthMm}" height="${l.depthMm}" fill="#eff6ff" stroke="#64748b" stroke-width="25" />
+        </g>`
+      ),
+      ...asm.flights.map(
+        (f) =>
+          `<g transform="translate(${f.center.x}, ${f.center.y}) rotate(${f.rotationDeg})">
+          <rect x="${-f.widthMm / 2}" y="${-f.runLengthMm / 2}" width="${f.widthMm}" height="${f.runLengthMm}" fill="#f8fafc" stroke="#64748b" stroke-width="25" />
+        </g>`
+      ),
+    ]),
+  ].join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX} ${minY} ${vbW} ${vbH}" width="1600" height="1200">
@@ -334,7 +353,10 @@ export function buildObj3DMeshString(project: FloorPlanProject): string {
       );
     }
 
+    const { assemblies: objStairs, consumedIds: objStairIds } =
+      resolveFloorStairAssemblies(fl.furniture);
     for (const item of fl.furniture) {
+      if (objStairIds.has(item.id)) continue;
       pushBox(
         item.x * 0.001,
         baseYM,
@@ -343,6 +365,31 @@ export function buildObj3DMeshString(project: FloorPlanProject): string {
         item.heightMm * 0.001,
         item.depthMm * 0.001
       );
+    }
+    for (const asm of objStairs) {
+      for (const l of asm.landings) {
+        const elevM = l.elevMm * 0.001;
+        pushBox(
+          l.center.x * 0.001,
+          baseYM + Math.max(0, elevM - 0.16),
+          l.center.y * 0.001,
+          l.widthMm * 0.001,
+          0.16,
+          l.depthMm * 0.001
+        );
+      }
+      for (const f of asm.flights) {
+        const y0 = f.baseElevMm * 0.001;
+        const y1 = f.topElevMm * 0.001;
+        pushBox(
+          f.center.x * 0.001,
+          baseYM + y0,
+          f.center.y * 0.001,
+          f.widthMm * 0.001,
+          Math.max(0.2, y1 - y0),
+          f.runLengthMm * 0.001
+        );
+      }
     }
 
     baseYM += fl.floorHeightMm * 0.001;

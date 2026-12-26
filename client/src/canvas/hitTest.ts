@@ -12,6 +12,7 @@ import {
   lerp,
   pointInPolygon,
 } from '../core/geometry.ts';
+import { hitTestStairItem, isStairItem } from '../core/stairs.ts';
 
 export type HitTarget =
   | { kind: 'wall-endpoint'; wallId: string; end: 'start' | 'end' }
@@ -120,6 +121,9 @@ export function hitTestProject(
 }
 
 function hitTestFurnitureItem(pt: Point2D, item: FurnitureItem): boolean {
+  if (isStairItem(item)) {
+    return hitTestStairItem(pt, item);
+  }
   const rad = (-item.rotationDeg * Math.PI) / 180;
   const dx = pt.x - item.x;
   const dy = pt.y - item.y;

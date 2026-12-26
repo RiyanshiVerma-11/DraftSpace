@@ -23,6 +23,10 @@ import {
   sub,
 } from '../core/geometry.ts';
 import { analyzeProjectInsights } from '../core/insights.ts';
+import {
+  resolveFloorStairAssemblies,
+  type ResolvedStairAssembly,
+} from '../core/stairs.ts';
 import { computeSolarVector, formatSunHour } from '../core/sunlight.ts';
 import {
   formatArea,
@@ -349,13 +353,28 @@ export function renderFloorPlan2D(
     drawVastuGridOverlay(ctx, project, cam, compass);
   }
 
-  // 5. Furniture Layer (under walls edges cleanly)
+  // 5. Furniture & Joined Staircase Layer (under walls edges cleanly)
+  const { assemblies: stairAssemblies, consumedIds: stairIds } =
+    resolveFloorStairAssemblies(furniture);
   for (const item of furniture) {
+    if (stairIds.has(item.id)) continue;
     drawFurnitureItem2D(
       ctx,
       item,
       cam,
       overlay.selectedFurnitureId === item.id
+    );
+  }
+  for (const asm of stairAssemblies) {
+    const isSel =
+      Boolean(overlay.selectedFurnitureId) &&
+      asm.sourceIds.includes(overlay.selectedFurnitureId!);
+    drawStairAssembly2D(
+      ctx,
+      asm,
+      cam,
+      isSel,
+      overlay.selectedFurnitureId ?? null
     );
   }
 
@@ -1448,6 +1467,159 @@ function drawFurnitureItem2D(
   ctx.restore();
 }
 
+export function drawStairAssembly2D(
+  ctx: CanvasRenderingContext2D,
+  asm: ResolvedStairAssembly,
+  cam: CameraState,
+  selected: boolean,
+  selectedSourceId: string | null = null,
+  isGhost = false
+): void {
+  const z = cam.zoomPxPerMm;
+  ctx.save();
+  if (isGhost) {
+    ctx.globalAlpha = 0.65;
+    ctx.setLineDash([4, 3]);
+  }
+
+  const fillCol = isGhost
+    ? 'rgba(37, 99, 235, 0.16)'
+    : selected
+      ? 'rgba(219, 234, 254, 0.92)'
+      : '#F8FAFC';
+  const landFillCol = isGhost
+    ? 'rgba(37, 99, 235, 0.2)'
+    : selected
+      ? 'rgba(191, 219, 254, 0.92)'
+      : '#F1F5F9';
+  const strokeCol = isGhost || selected ? '#2563EB' : '#64748B';
+  const detailCol = isGhost || selected ? '#1D4ED8' : '#94A3B8';
+
+  // 1. Landings (drawn underneath flights so edges align crisply)
+  for (const land of asm.landings) {
+    const scr = worldToScreen(land.center, cam);
+    const lw = land.widthMm * z;
+    const ld = land.depthMm * z;
+
+    ctx.save();
+    ctx.translate(scr.x, scr.y);
+    ctx.rotate((land.rotationDeg * Math.PI) / 180);
+    ctx.fillStyle = landFillCol;
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = selected ? 1.8 : 1;
+    ctx.fillRect(-lw / 2, -ld / 2, lw, ld);
+    ctx.strokeRect(-lw / 2, -ld / 2, lw, ld);
+    ctx.restore();
+  }
+
+  // 2. Flights & step tread lines
+  for (let fi = 0; fi < asm.flights.length; fi++) {
+    const f = asm.flights[fi];
+    const scr = worldToScreen(f.center, cam);
+    const fw = f.widthMm * z;
+    const fd = f.runLengthMm * z;
+    const isThisFlightHighlighted =
+      selected &&
+      (asm.sourceIds.length <= 1 ||
+        asm.sourceIds[fi] === selectedSourceId ||
+        asm.sourceIds.includes(selectedSourceId ?? ''));
+
+    ctx.save();
+    ctx.translate(scr.x, scr.y);
+    ctx.rotate((f.rotationDeg * Math.PI) / 180);
+
+    ctx.fillStyle = fillCol;
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = isThisFlightHighlighted ? 1.8 : 1;
+    ctx.fillRect(-fw / 2, -fd / 2, fw, fd);
+    ctx.strokeRect(-fw / 2, -fd / 2, fw, fd);
+
+    ctx.strokeStyle = detailCol;
+    ctx.lineWidth = 0.9;
+    ctx.setLineDash([]);
+    const steps = Math.max(2, f.stepCount);
+    for (let i = 1; i < steps; i++) {
+      const sy = -fd / 2 + (fd * i) / steps;
+      ctx.beginPath();
+      ctx.moveTo(-fw / 2, sy);
+      ctx.lineTo(fw / 2, sy);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 3. Continuous walk-line arrow across flights & landing(s)
+  if (asm.walkPath.length >= 2) {
+    const pts = asm.walkPath.map((p) => worldToScreen(p, cam));
+    const pStart = lerp(pts[0], pts[1], 0.14);
+    const lastIdx = pts.length - 1;
+    const pEnd = lerp(pts[lastIdx - 1], pts[lastIdx], 0.86);
+
+    ctx.save();
+    ctx.strokeStyle = selected || isGhost ? '#1D4ED8' : '#475569';
+    ctx.fillStyle = selected || isGhost ? '#1D4ED8' : '#475569';
+    ctx.lineWidth = selected ? 1.6 : 1.25;
+    ctx.setLineDash([]);
+
+    ctx.beginPath();
+    ctx.moveTo(pStart.x, pStart.y);
+    for (let i = 1; i < lastIdx; i++) {
+      ctx.lineTo(pts[i].x, pts[i].y);
+    }
+    ctx.lineTo(pEnd.x, pEnd.y);
+    ctx.stroke();
+
+    // Entry circle dot
+    ctx.beginPath();
+    ctx.arc(pStart.x, pStart.y, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Arrowhead at top exit
+    const dir = normalize(sub(pEnd, pts[lastIdx - 1]));
+    const headLen = Math.min(8, Math.max(5, dist(pts[lastIdx - 1], pEnd) * 0.35));
+    const perp = { x: -dir.y, y: dir.x };
+    ctx.beginPath();
+    ctx.moveTo(pEnd.x, pEnd.y);
+    ctx.lineTo(
+      pEnd.x - dir.x * headLen + perp.x * (headLen * 0.6),
+      pEnd.y - dir.y * headLen + perp.y * (headLen * 0.6)
+    );
+    ctx.moveTo(pEnd.x, pEnd.y);
+    ctx.lineTo(
+      pEnd.x - dir.x * headLen - perp.x * (headLen * 0.6),
+      pEnd.y - dir.y * headLen - perp.y * (headLen * 0.6)
+    );
+    ctx.stroke();
+
+    // Clean label on landing or primary flight
+    const labelAnchor =
+      asm.landings.length > 0
+        ? worldToScreen(asm.landings[0].center, cam)
+        : worldToScreen(asm.flights[0].center, cam);
+    const labelW =
+      (asm.landings.length > 0
+        ? asm.landings[0].widthMm
+        : asm.flights[0].widthMm) * z;
+    if (labelW > 26 && !isGhost) {
+      ctx.fillStyle = selected ? '#1D4ED8' : '#334155';
+      ctx.font = '700 8.5px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const tag =
+        asm.sourceIds.length >= 2
+          ? 'JOINED'
+          : asm.landings.length > 0
+            ? 'UP'
+            : 'STAIRS';
+      ctx.fillText(tag, labelAnchor.x, labelAnchor.y, Math.max(20, labelW - 6));
+    }
+
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
 function drawBelowFloorGhost(
   ctx: CanvasRenderingContext2D,
   belowFloor: FloorLevel,
@@ -1498,27 +1670,46 @@ function drawBelowFloorGhost(
     }
   }
 
-  // Ghosted staircases from floor below
-  for (const f of belowFloor.furniture) {
-    if (!f.catalogId.startsWith('stairs')) continue;
-    const sp = worldToScreen({ x: f.x, y: f.y }, cam);
-    const fw = f.widthMm * z;
-    const fd = f.depthMm * z;
-    ctx.save();
-    ctx.translate(sp.x, sp.y);
-    ctx.rotate((f.rotationDeg * Math.PI) / 180);
-    ctx.strokeStyle = 'rgba(79, 70, 229, 0.55)';
-    ctx.fillStyle = 'rgba(99, 102, 241, 0.08)';
-    ctx.lineWidth = 1.2;
-    ctx.setLineDash([4, 3]);
-    ctx.fillRect(-fw / 2, -fd / 2, fw, fd);
-    ctx.strokeRect(-fw / 2, -fd / 2, fw, fd);
-    ctx.fillStyle = 'rgba(67, 56, 202, 0.7)';
-    ctx.font = '600 8px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('STAIRS ↓', 0, 0);
-    ctx.restore();
+  // Ghosted staircases from floor below (supports straight, L-shaped, U-shaped & joined flights)
+  const { assemblies: belowStairs } = resolveFloorStairAssemblies(
+    belowFloor.furniture
+  );
+  for (const asm of belowStairs) {
+    for (const land of asm.landings) {
+      const sp = worldToScreen(land.center, cam);
+      const lw = land.widthMm * z;
+      const ld = land.depthMm * z;
+      ctx.save();
+      ctx.translate(sp.x, sp.y);
+      ctx.rotate((land.rotationDeg * Math.PI) / 180);
+      ctx.strokeStyle = 'rgba(79, 70, 229, 0.55)';
+      ctx.fillStyle = 'rgba(99, 102, 241, 0.08)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 3]);
+      ctx.fillRect(-lw / 2, -ld / 2, lw, ld);
+      ctx.strokeRect(-lw / 2, -ld / 2, lw, ld);
+      ctx.restore();
+    }
+    for (const f of asm.flights) {
+      const sp = worldToScreen(f.center, cam);
+      const fw = f.widthMm * z;
+      const fd = f.runLengthMm * z;
+      ctx.save();
+      ctx.translate(sp.x, sp.y);
+      ctx.rotate((f.rotationDeg * Math.PI) / 180);
+      ctx.strokeStyle = 'rgba(79, 70, 229, 0.55)';
+      ctx.fillStyle = 'rgba(99, 102, 241, 0.08)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 3]);
+      ctx.fillRect(-fw / 2, -fd / 2, fw, fd);
+      ctx.strokeRect(-fw / 2, -fd / 2, fw, fd);
+      ctx.fillStyle = 'rgba(67, 56, 202, 0.7)';
+      ctx.font = '600 8px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('STAIRS ↓', 0, 0);
+      ctx.restore();
+    }
   }
 
   // Ghosted plumbing shafts / risers from floor below

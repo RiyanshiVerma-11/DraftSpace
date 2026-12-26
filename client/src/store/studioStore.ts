@@ -32,8 +32,19 @@ import {
 } from '../core/geometry.ts';
 import { generateBoundaryWalls } from '../core/plotGenerator.ts';
 import { detectRooms, getRoomFill } from '../core/roomDetector.ts';
+import { resizeRoomByDimensions } from '../core/roomResize.ts';
 import { createWallId } from '../core/shapes.ts';
-import { addShapeWallsWithMerge, addWallWithMerge } from '../core/wallOps.ts';
+import {
+  addShapeWallsWithMerge,
+  addWallWithMerge,
+  moveWallEndpoint,
+  moveWallWhole,
+} from '../core/wallOps.ts';
+import {
+  buildMergedCompoundStairItem,
+  computeJoinedPoseWithPartner,
+  splitCompoundStairToFlights,
+} from '../core/stairs.ts';
 
 export type StudioTool =
   | 'select'
@@ -142,7 +153,8 @@ interface StudioState {
   previewMoveWallEndpoint: (
     wallId: string,
     endWhich: 'start' | 'end',
-    nextPt: Point2D
+    nextPt: Point2D,
+    initialWalls?: WallSegment[]
   ) => void;
   previewMoveWallWhole: (
     wallId: string,
@@ -170,6 +182,9 @@ interface StudioState {
   updateFurniture: (id: string, patch: Partial<FurnitureItem>) => void;
   duplicateFurniture: (id: string) => void;
   deleteFurniture: (id: string) => void;
+  joinStaircases: (selectedId: string, partnerId: string) => void;
+  mergeStaircases: (firstId: string, secondId: string) => boolean;
+  splitStaircase: (id: string) => boolean;
 
   addPillar: (pillar: Omit<StructuralPillar, 'id'>) => void;
   previewMovePillar: (id: string, x: number, y: number) => void;
@@ -189,6 +204,10 @@ interface StudioState {
     id: string,
     patch: { name?: string; type?: RoomType; materialId?: FloorMaterialId }
   ) => void;
+  resizeRoomDimensions: (
+    id: string,
+    target: { widthMm?: number; heightMm?: number }
+  ) => boolean;
 
   showVastuGrid: boolean;
   showMepLayer: boolean;
@@ -675,32 +694,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       return pushPast(s);
     }),
 
-  previewMoveWallEndpoint: (wallId, endWhich, nextPt) =>
+  previewMoveWallEndpoint: (wallId, endWhich, nextPt, initialWalls) =>
     set((s) => {
       if (!s.project) return s;
-      const target = s.project.walls.find((w) => w.id === wallId);
-      if (!target || target.locked) return s;
-      const oldPt = endWhich === 'start' ? target.start : target.end;
-
-      const nextWalls = s.project.walls.map((w) => {
-        const matchStart = dist(w.start, oldPt) <= 5;
-        const matchEnd = dist(w.end, oldPt) <= 5;
-        if (w.id === wallId) {
-          return {
-            ...w,
-            start: endWhich === 'start' ? { ...nextPt } : w.start,
-            end: endWhich === 'end' ? { ...nextPt } : w.end,
-          };
-        }
-        if (matchStart || matchEnd) {
-          return {
-            ...w,
-            start: matchStart ? { ...nextPt } : w.start,
-            end: matchEnd ? { ...nextPt } : w.end,
-          };
-        }
-        return w;
-      });
+      const baseWalls = initialWalls ?? s.project.walls;
+      const nextWalls = moveWallEndpoint(baseWalls, wallId, endWhich, nextPt);
+      if (nextWalls === baseWalls) return s;
 
       return {
         project: applyFloorPatch(s.project, { walls: nextWalls }),
@@ -711,35 +710,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   previewMoveWallWhole: (wallId, deltaMm, initialWalls) =>
     set((s) => {
       if (!s.project) return s;
-      const orig = initialWalls.find((w) => w.id === wallId);
-      if (!orig || orig.locked) return s;
-
-      const dir = normalize(sub(orig.end, orig.start));
-      const perp = { x: -dir.y, y: dir.x };
-      const proj = deltaMm.x * perp.x + deltaMm.y * perp.y;
-      const offset = { x: perp.x * proj, y: perp.y * proj };
-
-      const newStart = {
-        x: orig.start.x + offset.x,
-        y: orig.start.y + offset.y,
-      };
-      const newEnd = { x: orig.end.x + offset.x, y: orig.end.y + offset.y };
-
-      const nextWalls = initialWalls.map((w) => {
-        if (w.id === wallId) {
-          return { ...w, start: newStart, end: newEnd };
-        }
-        let nextS = w.start;
-        let nextE = w.end;
-        if (dist(w.start, orig.start) <= 5) nextS = { ...newStart };
-        else if (dist(w.start, orig.end) <= 5) nextS = { ...newEnd };
-        if (dist(w.end, orig.start) <= 5) nextE = { ...newStart };
-        else if (dist(w.end, orig.end) <= 5) nextE = { ...newEnd };
-        if (nextS !== w.start || nextE !== w.end) {
-          return { ...w, start: nextS, end: nextE };
-        }
-        return w;
-      });
+      const nextWalls = moveWallWhole(initialWalls, wallId, deltaMm);
 
       return {
         project: applyFloorPatch(s.project, { walls: nextWalls }),
@@ -1028,6 +999,73 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       };
     }),
 
+  joinStaircases: (selectedId, partnerId) =>
+    set((s) => {
+      if (!s.project) return s;
+      const moving = s.project.furniture.find((f) => f.id === selectedId);
+      const anchor = s.project.furniture.find((f) => f.id === partnerId);
+      if (!moving || !anchor) return s;
+      const pose = computeJoinedPoseWithPartner(moving, anchor);
+      const hist = pushPast(s);
+      return {
+        ...hist,
+        project: applyFloorPatch(s.project, {
+          furniture: s.project.furniture.map((f) =>
+            f.id === selectedId ? { ...f, ...pose } : f
+          ),
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  mergeStaircases: (firstId, secondId) => {
+    const s = get();
+    if (!s.project) return false;
+    const a = s.project.furniture.find((f) => f.id === firstId);
+    const b = s.project.furniture.find((f) => f.id === secondId);
+    if (!a || !b) return false;
+    const merged = buildMergedCompoundStairItem(a, b);
+    if (!merged) return false;
+    const hist = pushPast(s);
+    const created: FurnitureItem = { ...merged, id: createWallId('furn') };
+    const remaining = s.project.furniture.filter(
+      (f) => f.id !== firstId && f.id !== secondId
+    );
+    set({
+      ...hist,
+      selectedFurnitureId: created.id,
+      project: applyFloorPatch(s.project, {
+        furniture: [...remaining, created],
+      }),
+      saveStatus: 'dirty',
+    });
+    return true;
+  },
+
+  splitStaircase: (id) => {
+    const s = get();
+    if (!s.project) return false;
+    const item = s.project.furniture.find((f) => f.id === id);
+    if (!item) return false;
+    const flights = splitCompoundStairToFlights(item);
+    if (!flights || flights.length < 2) return false;
+    const hist = pushPast(s);
+    const created: FurnitureItem[] = flights.map((fl) => ({
+      ...fl,
+      id: createWallId('furn'),
+    }));
+    const remaining = s.project.furniture.filter((f) => f.id !== id);
+    set({
+      ...hist,
+      selectedFurnitureId: created[0].id,
+      project: applyFloorPatch(s.project, {
+        furniture: [...remaining, ...created],
+      }),
+      saveStatus: 'dirty',
+    });
+    return true;
+  },
+
   addPillar: (pillar) =>
     set((s) => {
       if (!s.project) return s;
@@ -1308,6 +1346,29 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         saveStatus: 'dirty',
       };
     }),
+
+  resizeRoomDimensions: (id, target) => {
+    const s = get();
+    if (!s.project) return false;
+    const res = resizeRoomByDimensions(
+      s.project.walls,
+      s.project.rooms,
+      id,
+      target
+    );
+    if (!res.resized) return false;
+    const hist = pushPast(s);
+    set({
+      ...hist,
+      selectedRoomId: res.activeRoomId,
+      project: applyFloorPatch(s.project, {
+        walls: res.walls,
+        rooms: res.rooms,
+      }),
+      saveStatus: 'dirty',
+    });
+    return true;
+  },
 
   toggleVastuGrid: () => set((s) => ({ showVastuGrid: !s.showVastuGrid })),
   toggleMepLayer: () => set((s) => ({ showMepLayer: !s.showMepLayer })),

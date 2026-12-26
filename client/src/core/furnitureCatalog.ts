@@ -252,10 +252,26 @@ export const FURNITURE_CATALOG: FurnitureCatalogEntry[] = [
   // Circulation
   {
     catalogId: 'stairs-straight',
-    name: 'Staircase',
+    name: 'Straight Staircase',
     category: 'circulation',
     widthMm: 1067,
     depthMm: 3048,
+    heightMm: 2900,
+  },
+  {
+    catalogId: 'stairs-l',
+    name: 'L-Shaped Staircase',
+    category: 'circulation',
+    widthMm: 2400,
+    depthMm: 2400,
+    heightMm: 2900,
+  },
+  {
+    catalogId: 'stairs-u',
+    name: 'U-Shaped (Dog-Leg)',
+    category: 'circulation',
+    widthMm: 2200,
+    depthMm: 2800,
     heightMm: 2900,
   },
 ];

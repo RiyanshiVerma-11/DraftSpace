@@ -1,16 +1,19 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  ArrowLeftRight,
   Calculator,
   Compass,
   Copy,
   FlipHorizontal2,
   FlipVertical2,
+  Link2,
   Lock,
   RotateCw,
   Scissors,
   Sparkles,
   Sun,
   Trash2,
+  Unlink2,
   Unlock,
 } from 'lucide-react';
 import {
@@ -21,7 +24,20 @@ import {
 import { angleDeg, dist } from '../../core/geometry.ts';
 import { analyzeProjectInsights } from '../../core/insights.ts';
 import { computePlotMetrics } from '../../core/plotGenerator.ts';
-import { UNIT_SHORT, formatArea, formatLength } from '../../core/units.ts';
+import { getRoomResizeCapability } from '../../core/roomResize.ts';
+import {
+  clampStairFlightWidth,
+  findAdjacentStairMatch,
+  isStairItem,
+} from '../../core/stairs.ts';
+import {
+  UNIT_SHORT,
+  formatArea,
+  formatLength,
+  fromMm,
+  roundForUnit,
+  toMm,
+} from '../../core/units.ts';
 import { useStudioStore } from '../../store/studioStore.ts';
 import type {
   FacingDirection,
@@ -67,30 +83,53 @@ export const InspectorPanel: React.FC<{
     updateFurniture,
     duplicateFurniture,
     deleteFurniture,
+    joinStaircases,
+    mergeStaircases,
+    splitStaircase,
     autoFurnishRoom,
     clearRoomFurniture,
     updatePillar,
     deletePillar,
     updateRoom,
+    resizeRoomDimensions,
   } = useStudioStore();
+
+  const [roomWText, setRoomWText] = useState('');
+  const [roomHText, setRoomHText] = useState('');
+
+  const selectedWall = selectedWallId
+    ? project?.walls.find((w) => w.id === selectedWallId) ?? null
+    : null;
+  const selectedOpening = selectedOpeningId
+    ? project?.openings.find((o) => o.id === selectedOpeningId) ?? null
+    : null;
+  const selectedFurniture = selectedFurnitureId
+    ? project?.furniture.find((f) => f.id === selectedFurnitureId) ?? null
+    : null;
+  const selectedRoom = selectedRoomId
+    ? project?.rooms.find((r) => r.id === selectedRoomId) ?? null
+    : null;
+
+  const syncedUnit = project?.config.unit ?? 'ft';
+  useEffect(() => {
+    if (!selectedRoom) return;
+    setRoomWText(
+      String(roundForUnit(fromMm(selectedRoom.widthMm, syncedUnit), syncedUnit))
+    );
+    setRoomHText(
+      String(roundForUnit(fromMm(selectedRoom.heightMm, syncedUnit), syncedUnit))
+    );
+  }, [
+    selectedRoom?.id,
+    selectedRoom?.widthMm,
+    selectedRoom?.heightMm,
+    syncedUnit,
+  ]);
 
   if (!project) return null;
   const { config } = project;
   const unit = config.unit;
   const unitShort = UNIT_SHORT[unit];
-
-  const selectedWall = selectedWallId
-    ? project.walls.find((w) => w.id === selectedWallId)
-    : null;
-  const selectedOpening = selectedOpeningId
-    ? project.openings.find((o) => o.id === selectedOpeningId)
-    : null;
-  const selectedFurniture = selectedFurnitureId
-    ? project.furniture.find((f) => f.id === selectedFurnitureId)
-    : null;
-  const selectedRoom = selectedRoomId
-    ? project.rooms.find((r) => r.id === selectedRoomId)
-    : null;
   const selectedPillar = selectedPillarId
     ? (project.pillars ?? []).find((p) => p.id === selectedPillarId)
     : null;
@@ -482,6 +521,159 @@ export const InspectorPanel: React.FC<{
             />
           </div>
 
+          {/* STAIRCASE JOINING & GEOMETRY CONTROLS */}
+          {isStairItem(selectedFurniture) && (() => {
+            const match = findAdjacentStairMatch(
+              selectedFurniture,
+              project.furniture
+            );
+            const isCompound =
+              selectedFurniture.catalogId === 'stairs-l' ||
+              selectedFurniture.catalogId === 'stairs-u';
+            return (
+              <div className="space-y-2.5 rounded-lg border border-blue-200/80 bg-blue-50/50 p-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-800">
+                    Staircase Climb &amp; Join
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateFurniture(selectedFurniture.id, {
+                        stairReverse: !selectedFurniture.stairReverse,
+                      })
+                    }
+                    className="flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <ArrowLeftRight className="h-3 w-3 text-blue-600" />
+                    <span>Flip Up/Down</span>
+                  </button>
+                </div>
+
+                <div>
+                  <label className="mb-0.5 block text-[11px] font-semibold text-slate-700">
+                    Climb Height ({unitShort})
+                  </label>
+                  <UnitNumberInput
+                    valueMm={selectedFurniture.heightMm}
+                    unit={unit}
+                    minMm={400}
+                    maxMm={8000}
+                    onChangeMm={(mm) =>
+                      updateFurniture(selectedFurniture.id, { heightMm: mm })
+                    }
+                    className="font-mono-tabular w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                  />
+                </div>
+
+                {isCompound && (
+                  <>
+                    <div>
+                      <label className="mb-0.5 block text-[11px] font-semibold text-slate-700">
+                        Flight Width ({unitShort})
+                      </label>
+                      <UnitNumberInput
+                        valueMm={clampStairFlightWidth(selectedFurniture)}
+                        unit={unit}
+                        minMm={400}
+                        maxMm={2500}
+                        onChangeMm={(mm) =>
+                          updateFurniture(selectedFurniture.id, {
+                            stairFlightWidthMm: mm,
+                          })
+                        }
+                        className="font-mono-tabular w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(['left', 'right'] as const).map((turn) => {
+                        const active =
+                          (selectedFurniture.stairTurn ?? 'right') === turn;
+                        return (
+                          <button
+                            key={turn}
+                            type="button"
+                            onClick={() =>
+                              updateFurniture(selectedFurniture.id, {
+                                stairTurn: turn,
+                              })
+                            }
+                            className={`rounded border py-1 text-[11px] font-semibold capitalize ${
+                              active
+                                ? 'border-blue-600 bg-blue-600 text-white'
+                                : 'border-slate-200 bg-white text-slate-700'
+                            }`}
+                          >
+                            Turn {turn}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => splitStaircase(selectedFurniture.id)}
+                      className="flex w-full items-center justify-center gap-1.5 rounded border border-slate-200 bg-white py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Unlink2 className="h-3.5 w-3.5" />
+                      <span>Split into 2 Flights</span>
+                    </button>
+                  </>
+                )}
+
+                {selectedFurniture.catalogId === 'stairs-straight' && match && (
+                  <div className="space-y-1.5 border-t border-blue-200/70 pt-2">
+                    {match.status === 'joined' ? (
+                      <>
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
+                          <Link2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            Auto-joined as{' '}
+                            {match.kind === 'l-shape'
+                              ? 'L-Turn'
+                              : match.kind === 'u-shape'
+                                ? 'U-Turn'
+                                : 'Continuous Run'}
+                          </span>
+                        </div>
+                        {match.canMergeToCompound && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              mergeStaircases(
+                                selectedFurniture.id,
+                                match.partner.id
+                              )
+                            }
+                            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 py-1.5 text-[11px] font-semibold text-white hover:bg-blue-700"
+                          >
+                            <Link2 className="h-3.5 w-3.5" />
+                            <span>Merge into Single Staircase</span>
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          joinStaircases(
+                            selectedFurniture.id,
+                            match.partner.id
+                          )
+                        }
+                        className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 py-1.5 text-[11px] font-semibold text-white hover:bg-blue-700"
+                      >
+                        <Link2 className="h-3.5 w-3.5" />
+                        <span>Join with Nearby Staircase</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           <div>
             <span className="mb-1.5 block font-semibold text-slate-700">
               3D Material &amp; Color Finish
@@ -616,21 +808,96 @@ export const InspectorPanel: React.FC<{
             </div>
           </div>
 
-          <div className="rounded-lg bg-slate-50 p-3 space-y-1.5">
-            <div className="flex justify-between">
-              <span className="text-slate-500">Clear Size</span>
-              <span className="font-mono-tabular font-semibold text-slate-900">
-                {formatLength(selectedRoom.widthMm, unit)} ×{' '}
-                {formatLength(selectedRoom.heightMm, unit)}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Net Carpet Area</span>
-              <span className="font-mono-tabular font-semibold text-blue-600">
-                {formatArea(selectedRoom.areaSqMm, unit)}
-              </span>
-            </div>
-          </div>
+          {(() => {
+            const cap = getRoomResizeCapability(selectedRoom, project.walls);
+            const commitRoomDims = (e?: React.FormEvent) => {
+              e?.preventDefault();
+              const nw = Number(roomWText);
+              const nh = Number(roomHText);
+              resizeRoomDimensions(selectedRoom.id, {
+                widthMm:
+                  cap.canResizeWidth && Number.isFinite(nw) && nw > 0
+                    ? toMm(nw, unit)
+                    : undefined,
+                heightMm:
+                  cap.canResizeHeight && Number.isFinite(nh) && nh > 0
+                    ? toMm(nh, unit)
+                    : undefined,
+              });
+            };
+            return (
+              <form
+                onSubmit={commitRoomDims}
+                className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-700">
+                    Clear Size ({unitShort})
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={!cap.canResizeWidth && !cap.canResizeHeight}
+                    className="rounded bg-blue-600 px-2 py-0.5 text-[11px] font-semibold text-white transition hover:bg-blue-700 disabled:opacity-40"
+                  >
+                    Apply
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block">
+                    <span className="mb-0.5 block text-[10.5px] font-medium text-slate-500">
+                      Width ({unitShort})
+                    </span>
+                    <input
+                      type="number"
+                      step="any"
+                      min={0}
+                      disabled={!cap.canResizeWidth}
+                      value={roomWText}
+                      onChange={(e) => setRoomWText(e.target.value)}
+                      onBlur={() => commitRoomDims()}
+                      title={
+                        cap.canResizeWidth
+                          ? 'Adjusts interior divider wall (boundary stays fixed)'
+                          : 'Bounded by outer plot walls'
+                      }
+                      className="font-mono-tabular w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-0.5 block text-[10.5px] font-medium text-slate-500">
+                      Length ({unitShort})
+                    </span>
+                    <input
+                      type="number"
+                      step="any"
+                      min={0}
+                      disabled={!cap.canResizeHeight}
+                      value={roomHText}
+                      onChange={(e) => setRoomHText(e.target.value)}
+                      onBlur={() => commitRoomDims()}
+                      title={
+                        cap.canResizeHeight
+                          ? 'Adjusts interior divider wall (boundary stays fixed)'
+                          : 'Bounded by outer plot walls'
+                      }
+                      className="font-mono-tabular w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex justify-between border-t border-slate-200/80 pt-1.5">
+                  <span className="text-slate-500">Net Carpet Area</span>
+                  <span className="font-mono-tabular font-semibold text-blue-600">
+                    {formatArea(selectedRoom.areaSqMm, unit)}
+                  </span>
+                </div>
+                <p className="text-[10px] leading-snug text-slate-500">
+                  Adjusts shared interior walls only — outer plot boundaries never move.
+                </p>
+              </form>
+            );
+          })()}
 
           <div className="space-y-2 border-t border-slate-200 pt-3">
             <button

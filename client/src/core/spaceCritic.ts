@@ -104,7 +104,7 @@ export function analyzeSpaceErgonomics(
     const clearanceR = op.widthMm * 0.45;
 
     for (const item of furniture) {
-      if (item.catalogId === 'stairs-straight') continue;
+      if (item.catalogId.startsWith('stairs')) continue;
       if (distPointToFurniture(swingCenter, item) < clearanceR - 40) {
         issues.push({
           id: `swing-${op.id}-${item.id}`,

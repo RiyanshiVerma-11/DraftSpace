@@ -25,9 +25,13 @@ import {
   wallToPolygon,
 } from '../core/geometry.ts';
 import { computeSolarVector } from '../core/sunlight.ts';
+import { resolveFloorStairAssemblies } from '../core/stairs.ts';
 import { SunTimeControl } from '../components/studio/SunTimeControl.tsx';
 import { useStudioStore } from '../store/studioStore.ts';
-import { buildFurnitureMesh3D } from './furniture3d.ts';
+import {
+  buildFurnitureMesh3D,
+  buildStairAssemblyMesh3D,
+} from './furniture3d.ts';
 import {
   getFloorThreeMaterial,
   getWallThreeMaterial,
@@ -531,12 +535,20 @@ export const Scene3DView: React.FC<{
         scene.add(mesh);
       }
 
-      // Detailed Multi-Part 3D Furniture Assemblies
+      // Detailed Multi-Part 3D Furniture & Joined Staircase Assemblies
+      const { assemblies: stairAssemblies, consumedIds: stairIds } =
+        resolveFloorStairAssemblies(floor.furniture);
       for (const item of floor.furniture) {
+        if (stairIds.has(item.id)) continue;
         const group = buildFurnitureMesh3D(item);
         group.position.set(item.x * 0.001, baseYM + 0.012, item.y * 0.001);
         group.rotation.y = -(item.rotationDeg * Math.PI) / 180;
         scene.add(group);
+      }
+      for (const asm of stairAssemblies) {
+        const stairGroup = buildStairAssemblyMesh3D(asm);
+        stairGroup.position.y = baseYM + 0.012;
+        scene.add(stairGroup);
       }
 
       // 3D MEP Fixtures & Conduits/Pipes when MEP layer is enabled

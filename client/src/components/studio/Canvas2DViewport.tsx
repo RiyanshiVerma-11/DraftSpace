@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronUp, Maximize2, Minus, Plus } from 'lucide-react';
+import { ChevronUp, LocateFixed, Maximize2, Minus, Plus } from 'lucide-react';
 import {
+  drawStairAssembly2D,
   renderFloorPlan2D,
   screenToWorld,
   worldToScreen,
@@ -9,6 +10,13 @@ import {
   findClosestWallForOpening,
   hitTestProject,
 } from '../../canvas/hitTest.ts';
+import {
+  clampCameraPanToHome,
+  computeAnchoredZoomCamera,
+  computeCenteredCameraForViewport,
+  getProjectPlotBounds,
+  getWorkspaceScrollBounds,
+} from '../../core/cameraMath.ts';
 import { angleDeg, dist, normalize, sub } from '../../core/geometry.ts';
 import { FURNITURE_CATALOG, OPENING_CATALOG } from '../../core/furnitureCatalog.ts';
 import {
@@ -17,6 +25,11 @@ import {
   createSquareWalls,
   createUShapeWalls,
 } from '../../core/shapes.ts';
+import {
+  buildCompoundStairAssembly,
+  isStairItem,
+  snapStaircaseDuringDrag,
+} from '../../core/stairs.ts';
 import { formatLength, fromMm, roundForUnit, toMm } from '../../core/units.ts';
 import { findSnapPoint, type SnapResult } from '../../core/wallOps.ts';
 import { projectPointOntoWall, useStudioStore } from '../../store/studioStore.ts';
@@ -189,7 +202,12 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
   // Active dragging ref
   const dragRef = useRef<
     | { kind: 'pan'; startClient: Point2D; origPan: Point2D }
-    | { kind: 'endpoint'; wallId: string; end: 'start' | 'end' }
+    | {
+        kind: 'endpoint';
+        wallId: string;
+        end: 'start' | 'end';
+        origWalls: WallSegment[];
+      }
     | {
         kind: 'wall-body';
         wallId: string;
@@ -221,6 +239,21 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
   >(null);
 
   const spaceHeldRef = useRef(false);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({
+    w: 900,
+    h: 640,
+  });
+  const prevViewportRef = useRef<{ w: number; h: number } | null>(null);
+  const scrollDragRef = useRef<{
+    axis: 'x' | 'y';
+    startClient: number;
+    startOffsetRatio: number;
+    trackSpanPx: number;
+    thumbSpanPx: number;
+    wsMin: number;
+    wsSpan: number;
+    visSpan: number;
+  } | null>(null);
 
   // Fit viewport once per loaded project
   useEffect(() => {
@@ -228,10 +261,104 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
     if (fittedOnceRef.current === project.id) return;
     const rect = containerRef.current.getBoundingClientRect();
     if (rect.width > 20 && rect.height > 20) {
+      prevViewportRef.current = {
+        w: Math.round(rect.width),
+        h: Math.round(rect.height),
+      };
+      setViewportSize({ w: Math.round(rect.width), h: Math.round(rect.height) });
       fitToViewport(rect.width, rect.height);
       fittedOnceRef.current = project.id;
     }
   }, [project, fitToViewport]);
+
+  // Preserve center alignment whenever container width/height changes (e.g., Split view slider or window resize)
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const w = Math.round(entry.contentRect.width);
+      const h = Math.round(entry.contentRect.height);
+      if (w < 20 || h < 20) return;
+
+      const prev = prevViewportRef.current;
+      prevViewportRef.current = { w, h };
+      setViewportSize((cur) => (cur.w === w && cur.h === h ? cur : { w, h }));
+
+      if (prev && (prev.w !== w || prev.h !== h)) {
+        const st = useStudioStore.getState();
+        if (st.project && fittedOnceRef.current === st.project.id) {
+          st.setCamera({
+            ...st.camera,
+            panX: st.camera.panX + (w - prev.w) / 2,
+            panY: st.camera.panY + (h - prev.h) / 2,
+          });
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Non-passive native wheel listener: stops Ctrl+Wheel / trackpad pinch from zooming browser screen,
+  // supports horizontal swipe / Shift+Wheel panning, and keeps home centered cleanly on zoom.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      const st = useStudioStore.getState();
+      if (!st.project) return;
+      const rect = el.getBoundingClientRect();
+      const vw = rect.width;
+      const vh = rect.height;
+      const bounds = getProjectPlotBounds(
+        st.project.config.breadthMm,
+        st.project.config.lengthMm,
+        st.project.walls
+      );
+
+      // Horizontal pan with Shift+Wheel or trackpad horizontal swipe
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY) + 1) {
+        const moveX = Math.abs(e.deltaX) > 0.5 ? e.deltaX : e.deltaY;
+        const moveY = Math.abs(e.deltaX) > 0.5 && !e.shiftKey ? e.deltaY : 0;
+        const clamped = clampCameraPanToHome(
+          st.camera.panX - moveX,
+          st.camera.panY - moveY,
+          st.camera.zoomPxPerMm,
+          bounds,
+          vw,
+          vh
+        );
+        st.setCamera({ ...st.camera, panX: clamped.panX, panY: clamped.panY });
+        return;
+      }
+
+      if (Math.abs(e.deltaY) < 0.1) return;
+      const localPx = {
+        x: e.clientX - rect.left,
+        y: e.clientY - rect.top,
+      };
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      const nextCam = computeAnchoredZoomCamera({
+        camera: st.camera,
+        nextZoom: st.camera.zoomPxPerMm * factor,
+        pivotPx: localPx,
+        viewportW: vw,
+        viewportH: vh,
+        bounds,
+        anchorToCenterIfOutsideHome: true,
+      });
+      st.setCamera(nextCam);
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   // Reset active tool drafts when tool switches
   useEffect(() => {
@@ -291,15 +418,9 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
           const val = Number(typedLengthBuf);
           if (val > 0 && pointerWorld) {
             const lenMm = toMm(val, project.config.unit);
-            const orthoActive = e.shiftKey ? !orthoEnabled : orthoEnabled;
             const rawDir =
               dist(wallStart, pointerWorld) > 10
-                ? orthoActive
-                  ? Math.abs(pointerWorld.x - wallStart.x) >=
-                    Math.abs(pointerWorld.y - wallStart.y)
-                    ? { x: Math.sign(pointerWorld.x - wallStart.x) || 1, y: 0 }
-                    : { x: 0, y: Math.sign(pointerWorld.y - wallStart.y) || 1 }
-                  : normalize(sub(pointerWorld, wallStart))
+                ? normalize(sub(pointerWorld, wallStart))
                 : { x: 1, y: 0 };
             const endPt = {
               x: wallStart.x + rawDir.x * lenMm,
@@ -660,20 +781,52 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
           (f) => f.catalogId === activeCatalogFurnitureId
         );
         if (cat) {
-          const sx = camera.panX + pointerWorld.x * camera.zoomPxPerMm;
-          const sy = camera.panY + pointerWorld.y * camera.zoomPxPerMm;
-          const wPx = cat.widthMm * camera.zoomPxPerMm;
-          const dPx = cat.depthMm * camera.zoomPxPerMm;
-          ctx.save();
-          ctx.translate(sx, sy);
-          ctx.rotate((furnGhostRot * Math.PI) / 180);
-          ctx.fillStyle = 'rgba(37, 99, 235, 0.16)';
-          ctx.strokeStyle = '#2563EB';
-          ctx.lineWidth = 1.5;
-          ctx.setLineDash([4, 3]);
-          ctx.fillRect(-wPx / 2, -dPx / 2, wPx, dPx);
-          ctx.strokeRect(-wPx / 2, -dPx / 2, wPx, dPx);
-          ctx.restore();
+          if (cat.catalogId.startsWith('stairs')) {
+            let ghostItem = {
+              id: 'ghost-stair',
+              catalogId: cat.catalogId,
+              name: cat.name,
+              category: cat.category,
+              x: pointerWorld.x,
+              y: pointerWorld.y,
+              widthMm: cat.widthMm,
+              depthMm: cat.depthMm,
+              heightMm: project.config.defaultWallHeightMm,
+              rotationDeg: furnGhostRot,
+            };
+            if (cat.catalogId === 'stairs-straight' && snapEnabled) {
+              const snapped = snapStaircaseDuringDrag(
+                ghostItem,
+                project.furniture
+              );
+              if (snapped) {
+                ghostItem = { ...ghostItem, x: snapped.x, y: snapped.y };
+              }
+            }
+            drawStairAssembly2D(
+              ctx,
+              buildCompoundStairAssembly(ghostItem),
+              camera,
+              false,
+              null,
+              true
+            );
+          } else {
+            const sx = camera.panX + pointerWorld.x * camera.zoomPxPerMm;
+            const sy = camera.panY + pointerWorld.y * camera.zoomPxPerMm;
+            const wPx = cat.widthMm * camera.zoomPxPerMm;
+            const dPx = cat.depthMm * camera.zoomPxPerMm;
+            ctx.save();
+            ctx.translate(sx, sy);
+            ctx.rotate((furnGhostRot * Math.PI) / 180);
+            ctx.fillStyle = 'rgba(37, 99, 235, 0.16)';
+            ctx.strokeStyle = '#2563EB';
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([4, 3]);
+            ctx.fillRect(-wPx / 2, -dPx / 2, wPx, dPx);
+            ctx.strokeRect(-wPx / 2, -dPx / 2, wPx, dPx);
+            ctx.restore();
+          }
         }
       }
     };
@@ -694,17 +847,20 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
   const computeSnappedWorld = (
     localPx: Point2D,
     anchorStart?: Point2D | null,
-    shiftHeld = false
+    shiftHeld = false,
+    wallsOverride?: WallSegment[]
   ) => {
     const rawWorld = screenToWorld(localPx, camera);
     return findSnapPoint(rawWorld, {
-      walls: project.walls,
+      walls: wallsOverride ?? project.walls,
       zoomPxPerMm: camera.zoomPxPerMm,
       unit: project.config.unit,
       snapEnabled,
       gridEnabled,
-      // Default 90° ortho when orthoEnabled is ON; hold Shift to temporarily toggle free-angle
+      // When orthoEnabled is ON: smart magnetic 90° snap (±14°) with free tilt outside cone;
+      // Hold Shift to either force strict 90° (when OFF) or allow shallow tilt inside cone (when ON).
       orthoEnabled: shiftHeld ? !orthoEnabled : orthoEnabled,
+      strictOrtho: !orthoEnabled && shiftHeld,
       anchorStart,
     });
   };
@@ -781,6 +937,7 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
           kind: 'endpoint',
           wallId: hit.wallId,
           end: hit.end,
+          origWalls: structuredClone(project.walls),
         };
       } else if (hit.kind === 'wall') {
         selectWall(hit.wallId);
@@ -788,6 +945,7 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
         if (w && !w.locked) {
           beginDragSnapshot();
           setDraggingWallId(hit.wallId);
+          setSnapResult(null);
           dragRef.current = {
             kind: 'wall-body',
             wallId: hit.wallId,
@@ -921,15 +1079,42 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
         (f) => f.catalogId === activeCatalogFurnitureId
       );
       if (!cat) return;
+      let placeX = pt.x;
+      let placeY = pt.y;
+      const isStair = cat.catalogId.startsWith('stairs');
+      const placeH = isStair
+        ? project.config.defaultWallHeightMm
+        : cat.heightMm;
+      if (cat.catalogId === 'stairs-straight' && snapEnabled && !e.shiftKey) {
+        const snapped = snapStaircaseDuringDrag(
+          {
+            id: 'new-stair',
+            catalogId: cat.catalogId,
+            name: cat.name,
+            category: cat.category,
+            x: placeX,
+            y: placeY,
+            widthMm: cat.widthMm,
+            depthMm: cat.depthMm,
+            heightMm: placeH,
+            rotationDeg: furnGhostRot,
+          },
+          project.furniture
+        );
+        if (snapped) {
+          placeX = snapped.x;
+          placeY = snapped.y;
+        }
+      }
       addFurniture({
         catalogId: cat.catalogId,
         name: cat.name,
         category: cat.category,
-        x: pt.x,
-        y: pt.y,
+        x: placeX,
+        y: placeY,
         widthMm: cat.widthMm,
         depthMm: cat.depthMm,
-        heightMm: cat.heightMm,
+        heightMm: placeH,
         rotationDeg: furnGhostRot,
       });
       return;
@@ -978,23 +1163,36 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
     if (dragRef.current) {
       const d = dragRef.current;
       if (d.kind === 'pan') {
+        const clamped = clampCameraPanToHome(
+          d.origPan.x + (e.clientX - d.startClient.x),
+          d.origPan.y + (e.clientY - d.startClient.y),
+          camera.zoomPxPerMm,
+          plotBounds,
+          viewportSize.w,
+          viewportSize.h
+        );
         setCamera({
           ...camera,
-          panX: d.origPan.x + (e.clientX - d.startClient.x),
-          panY: d.origPan.y + (e.clientY - d.startClient.y),
+          panX: clamped.panX,
+          panY: clamped.panY,
         });
         return;
       }
       if (d.kind === 'endpoint') {
-        const hostWall = project.walls.find((w) => w.id === d.wallId);
+        const hostWall = d.origWalls.find((w) => w.id === d.wallId);
         const otherAnchor = hostWall
           ? d.end === 'start'
             ? hostWall.end
             : hostWall.start
           : null;
-        const snap = computeSnappedWorld(localPx, otherAnchor, e.shiftKey);
+        const snap = computeSnappedWorld(
+          localPx,
+          otherAnchor,
+          e.shiftKey,
+          d.origWalls.filter((w) => w.id !== d.wallId)
+        );
         setSnapResult(snap);
-        previewMoveWallEndpoint(d.wallId, d.end, snap.point);
+        previewMoveWallEndpoint(d.wallId, d.end, snap.point, d.origWalls);
         return;
       }
       if (d.kind === 'wall-body') {
@@ -1008,11 +1206,33 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
       }
       if (d.kind === 'furniture') {
         const worldRaw = screenToWorld(localPx, camera);
-        previewMoveFurniture(
-          d.furnitureId,
-          worldRaw.x - d.offsetMm.x,
-          worldRaw.y - d.offsetMm.y
-        );
+        let nextX = worldRaw.x - d.offsetMm.x;
+        let nextY = worldRaw.y - d.offsetMm.y;
+        const moving = project.furniture.find((f) => f.id === d.furnitureId);
+        if (
+          moving &&
+          isStairItem(moving) &&
+          moving.catalogId === 'stairs-straight' &&
+          snapEnabled &&
+          !e.shiftKey
+        ) {
+          const snapped = snapStaircaseDuringDrag(
+            { ...moving, x: nextX, y: nextY },
+            project.furniture
+          );
+          if (snapped) {
+            nextX = snapped.x;
+            nextY = snapped.y;
+            setSnapResult({
+              point: snapped.guidePt,
+              type: 'endpoint',
+              guides: [],
+            });
+          } else {
+            setSnapResult(null);
+          }
+        }
+        previewMoveFurniture(d.furnitureId, nextX, nextY);
         return;
       }
       if (d.kind === 'pillar') {
@@ -1047,7 +1267,7 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
       e.shiftKey
     );
     setPointerWorld(snap.point);
-    setSnapResult(snap);
+    setSnapResult(activeTool === 'select' || activeTool === 'pan' ? null : snap);
 
     if (
       activeTool === 'blueprint' &&
@@ -1078,6 +1298,7 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
 
   const handleMouseUp = (e: React.MouseEvent) => {
     setDraggingWallId(null);
+    setSnapResult(null);
     if (dragRef.current) {
       const kind = dragRef.current.kind;
       dragRef.current = null;
@@ -1177,21 +1398,61 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
     }
   };
 
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    const localPx = getLocalPx(e);
-    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-    const nextZoom = Math.max(
-      0.006,
-      Math.min(0.45, camera.zoomPxPerMm * factor)
+  const handleCenterHome = () => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    const vw = rect?.width ?? viewportSize.w;
+    const vh = rect?.height ?? viewportSize.h;
+    const bounds = getProjectPlotBounds(
+      project.config.breadthMm,
+      project.config.lengthMm,
+      project.walls
     );
-    const scaleRatio = nextZoom / camera.zoomPxPerMm;
-    setCamera({
-      zoomPxPerMm: nextZoom,
-      panX: localPx.x - (localPx.x - camera.panX) * scaleRatio,
-      panY: localPx.y - (localPx.y - camera.panY) * scaleRatio,
-    });
+    setCamera(
+      computeCenteredCameraForViewport(camera.zoomPxPerMm, bounds, vw, vh)
+    );
   };
+
+  const applyZoomFactor = (factor: number) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    const vw = rect?.width ?? viewportSize.w;
+    const vh = rect?.height ?? viewportSize.h;
+    const bounds = getProjectPlotBounds(
+      project.config.breadthMm,
+      project.config.lengthMm,
+      project.walls
+    );
+    setCamera(
+      computeAnchoredZoomCamera({
+        camera,
+        nextZoom: camera.zoomPxPerMm * factor,
+        pivotPx: { x: vw / 2, y: vh / 2 },
+        viewportW: vw,
+        viewportH: vh,
+        bounds,
+        anchorToCenterIfOutsideHome: false,
+      })
+    );
+  };
+
+  const plotBounds = getProjectPlotBounds(
+    project.config.breadthMm,
+    project.config.lengthMm,
+    project.walls
+  );
+  const scrollMetrics = getWorkspaceScrollBounds(
+    plotBounds,
+    camera,
+    viewportSize.w,
+    viewportSize.h
+  );
+  const trackW = Math.max(80, viewportSize.w - 28);
+  const trackH = Math.max(80, viewportSize.h - 28);
+  const thumbW = Math.max(36, scrollMetrics.thumbSizeRatioX * trackW);
+  const thumbH = Math.max(36, scrollMetrics.thumbSizeRatioY * trackH);
+  const thumbLeft =
+    scrollMetrics.thumbOffsetRatioX * Math.max(0, trackW - thumbW);
+  const thumbTop =
+    scrollMetrics.thumbOffsetRatioY * Math.max(0, trackH - thumbH);
 
   const cursorClass =
     activeTool === 'pan' || spaceHeldRef.current
@@ -1213,7 +1474,6 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         onDoubleClick={handleDoubleClick}
-        onWheel={handleWheel}
         onContextMenu={(e) => e.preventDefault()}
         className="block h-full w-full"
       />
@@ -1229,20 +1489,32 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
                   : `Click end point, or type exact ${project.config.unit} + Enter`}
               </span>
               {pointerWorld && (
-                <span className="font-mono-tabular font-semibold text-blue-600">
-                  {Math.round(angleDeg(wallStart, pointerWorld))}°
-                </span>
+                <>
+                  <span className="font-mono-tabular font-semibold text-blue-600">
+                    {Math.round(angleDeg(wallStart, pointerWorld))}°
+                  </span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                      Math.round(angleDeg(wallStart, pointerWorld)) % 90 === 0
+                        ? 'bg-blue-50 text-blue-700'
+                        : 'bg-amber-50 text-amber-700'
+                    }`}
+                  >
+                    {Math.round(angleDeg(wallStart, pointerWorld)) % 90 === 0
+                      ? orthoEnabled
+                        ? '90° Snapped · Tilt cursor for angled'
+                        : '90° Locked'
+                      : 'Tilted Freehand'}
+                  </span>
+                </>
               )}
-              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                {orthoEnabled ? '90° Ortho · Shift = Free' : 'Free Angle · Shift = 90°'}
-              </span>
               <span className="text-slate-400">Esc / Right-click to finish</span>
             </>
           ) : (
             <span className="text-slate-600">
               Click anywhere on canvas or boundary wall to start{' '}
               <strong className="text-slate-900">
-                {orthoEnabled ? '90° straight' : 'free-angle'}{' '}
+                {orthoEnabled ? 'Smart 90° (tilt for angled)' : 'Free-Angle'}{' '}
                 {drawWallRole === 'boundary' ? 'Boundary' : 'Interior'} Wall
               </strong>
             </span>
@@ -1434,17 +1706,12 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
         </form>
       )}
 
-      {/* Floating Bottom-Left Zoom Pill (Figma/Miro style) */}
-      <div className="absolute bottom-3 left-3 z-20 flex items-center rounded-full border border-slate-200 bg-white/95 p-0.5 text-xs shadow-md backdrop-blur">
+      {/* Floating Bottom-Left Zoom Pill (Figma/Miro style, centers cleanly) */}
+      <div className="absolute bottom-5 left-3 z-20 flex items-center rounded-full border border-slate-200 bg-white/95 p-0.5 text-xs shadow-md backdrop-blur">
         <button
           type="button"
-          onClick={() =>
-            setCamera({
-              ...camera,
-              zoomPxPerMm: Math.max(0.006, camera.zoomPxPerMm / 1.2),
-            })
-          }
-          title="Zoom Out"
+          onClick={() => applyZoomFactor(1 / 1.2)}
+          title="Zoom Out (centered)"
           className="rounded-full p-1.5 text-slate-700 transition hover:bg-slate-100"
         >
           <Minus className="h-3.5 w-3.5" />
@@ -1462,14 +1729,11 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
           </button>
 
           {zoomMenuOpen && (
-            <div className="absolute bottom-full left-0 z-30 mb-2 w-40 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
+            <div className="absolute bottom-full left-0 z-30 mb-2 w-44 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
               <button
                 type="button"
                 onClick={() => {
-                  setCamera({
-                    ...camera,
-                    zoomPxPerMm: Math.min(0.45, camera.zoomPxPerMm * 1.2),
-                  });
+                  applyZoomFactor(1.2);
                   setZoomMenuOpen(false);
                 }}
                 className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
@@ -1482,10 +1746,7 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setCamera({
-                    ...camera,
-                    zoomPxPerMm: Math.max(0.006, camera.zoomPxPerMm / 1.2),
-                  });
+                  applyZoomFactor(1 / 1.2);
                   setZoomMenuOpen(false);
                 }}
                 className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
@@ -1494,6 +1755,17 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
                 <span className="font-mono-tabular text-[10px] text-slate-400">
                   −20%
                 </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleCenterHome();
+                  setZoomMenuOpen(false);
+                }}
+                className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <LocateFixed className="h-3 w-3 text-blue-600" />
+                <span>Center Home</span>
               </button>
               <button
                 type="button"
@@ -1511,14 +1783,11 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
                 type="button"
                 onClick={() => {
                   const rect = containerRef.current?.getBoundingClientRect();
-                  const z = 0.04;
-                  const cw = rect?.width ?? 800;
-                  const ch = rect?.height ?? 600;
-                  setCamera({
-                    zoomPxPerMm: z,
-                    panX: (cw - project.config.breadthMm * z) / 2,
-                    panY: (ch - project.config.lengthMm * z) / 2,
-                  });
+                  const vw = rect?.width ?? viewportSize.w;
+                  const vh = rect?.height ?? viewportSize.h;
+                  setCamera(
+                    computeCenteredCameraForViewport(0.04, plotBounds, vw, vh)
+                  );
                   setZoomMenuOpen(false);
                 }}
                 className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
@@ -1534,20 +1803,160 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
 
         <button
           type="button"
-          onClick={() =>
-            setCamera({
-              ...camera,
-              zoomPxPerMm: Math.min(0.45, camera.zoomPxPerMm * 1.2),
-            })
-          }
-          title="Zoom In"
+          onClick={() => applyZoomFactor(1.2)}
+          title="Zoom In (centered)"
           className="rounded-full p-1.5 text-slate-700 transition hover:bg-slate-100"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>
+
+        <button
+          type="button"
+          onClick={handleCenterHome}
+          title="Center Home in Canvas"
+          className="rounded-full border-l border-slate-200 p-1.5 pl-2 text-blue-600 transition hover:bg-blue-50"
+        >
+          <LocateFixed className="h-3.5 w-3.5" />
+        </button>
       </div>
 
-      {!hideSunControl && <SunTimeControl className="right-4 bottom-3" />}
+      {!hideSunControl && <SunTimeControl className="right-6 bottom-5" />}
+
+      {/* Horizontal Slideable Scrollbar (Bottom Edge) */}
+      <div
+        role="scrollbar"
+        aria-orientation="horizontal"
+        onPointerDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const clickRatio = Math.max(
+            0,
+            Math.min(
+              1,
+              (e.clientX - rect.left - thumbW / 2) / Math.max(1, trackW - thumbW)
+            )
+          );
+          const nextVisLeft =
+            scrollMetrics.wsMinX +
+            clickRatio * Math.max(0, scrollMetrics.wsW - scrollMetrics.visW);
+          setCamera({
+            ...camera,
+            panX: -nextVisLeft * camera.zoomPxPerMm,
+          });
+        }}
+        className="absolute right-5 bottom-0.5 left-2 z-20 h-3 cursor-pointer rounded-full bg-slate-200/75 backdrop-blur-xs transition hover:bg-slate-300/75"
+      >
+        <div
+          style={{ width: thumbW, transform: `translateX(${thumbLeft}px)` }}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            scrollDragRef.current = {
+              axis: 'x',
+              startClient: e.clientX,
+              startOffsetRatio: scrollMetrics.thumbOffsetRatioX,
+              trackSpanPx: trackW,
+              thumbSpanPx: thumbW,
+              wsMin: scrollMetrics.wsMinX,
+              wsSpan: scrollMetrics.wsW,
+              visSpan: scrollMetrics.visW,
+            };
+          }}
+          onPointerMove={(e) => {
+            const d = scrollDragRef.current;
+            if (!d || d.axis !== 'x') return;
+            const denom = Math.max(1, d.trackSpanPx - d.thumbSpanPx);
+            const nextRatio = Math.max(
+              0,
+              Math.min(1, d.startOffsetRatio + (e.clientX - d.startClient) / denom)
+            );
+            const nextVisLeft =
+              d.wsMin + nextRatio * Math.max(0, d.wsSpan - d.visSpan);
+            setCamera({
+              ...camera,
+              panX: -nextVisLeft * camera.zoomPxPerMm,
+            });
+          }}
+          onPointerUp={(e) => {
+            if (scrollDragRef.current?.axis === 'x') {
+              scrollDragRef.current = null;
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            }
+          }}
+          title="Drag to scroll left / right across floor plan"
+          className="h-full cursor-grab rounded-full bg-slate-500/80 transition-colors hover:bg-blue-600 active:cursor-grabbing active:bg-blue-700"
+        />
+      </div>
+
+      {/* Vertical Slideable Scrollbar (Right Edge) */}
+      <div
+        role="scrollbar"
+        aria-orientation="vertical"
+        onPointerDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const clickRatio = Math.max(
+            0,
+            Math.min(
+              1,
+              (e.clientY - rect.top - thumbH / 2) / Math.max(1, trackH - thumbH)
+            )
+          );
+          const nextVisTop =
+            scrollMetrics.wsMinY +
+            clickRatio * Math.max(0, scrollMetrics.wsH - scrollMetrics.visH);
+          setCamera({
+            ...camera,
+            panY: -nextVisTop * camera.zoomPxPerMm,
+          });
+        }}
+        className="absolute top-2 right-0.5 bottom-5 z-20 w-3 cursor-pointer rounded-full bg-slate-200/75 backdrop-blur-xs transition hover:bg-slate-300/75"
+      >
+        <div
+          style={{ height: thumbH, transform: `translateY(${thumbTop}px)` }}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            scrollDragRef.current = {
+              axis: 'y',
+              startClient: e.clientY,
+              startOffsetRatio: scrollMetrics.thumbOffsetRatioY,
+              trackSpanPx: trackH,
+              thumbSpanPx: thumbH,
+              wsMin: scrollMetrics.wsMinY,
+              wsSpan: scrollMetrics.wsH,
+              visSpan: scrollMetrics.visH,
+            };
+          }}
+          onPointerMove={(e) => {
+            const d = scrollDragRef.current;
+            if (!d || d.axis !== 'y') return;
+            const denom = Math.max(1, d.trackSpanPx - d.thumbSpanPx);
+            const nextRatio = Math.max(
+              0,
+              Math.min(1, d.startOffsetRatio + (e.clientY - d.startClient) / denom)
+            );
+            const nextVisTop =
+              d.wsMin + nextRatio * Math.max(0, d.wsSpan - d.visSpan);
+            setCamera({
+              ...camera,
+              panY: -nextVisTop * camera.zoomPxPerMm,
+            });
+          }}
+          onPointerUp={(e) => {
+            if (scrollDragRef.current?.axis === 'y') {
+              scrollDragRef.current = null;
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            }
+          }}
+          title="Drag to scroll up / down across floor plan"
+          className="w-full cursor-grab rounded-full bg-slate-500/80 transition-colors hover:bg-blue-600 active:cursor-grabbing active:bg-blue-700"
+        />
+      </div>
     </div>
   );
 };

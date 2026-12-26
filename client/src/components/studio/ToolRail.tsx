@@ -319,10 +319,10 @@ export const ToolRail: React.FC<ToolRailProps> = ({
               <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
                 <div>
                   <span className="block font-medium text-slate-700">
-                    90° Ortho Lock
+                    Smart 90° Snap
                   </span>
                   <span className="text-[10px] text-slate-400">
-                    Straight H/V walls (hold Shift for free)
+                    Auto-straight near 90° · tilt cursor for angled
                   </span>
                 </div>
                 <input
@@ -627,7 +627,9 @@ export const ToolRail: React.FC<ToolRailProps> = ({
                             y: project.config.lengthMm / 2,
                             widthMm: item.widthMm,
                             depthMm: item.depthMm,
-                            heightMm: item.heightMm,
+                            heightMm: item.catalogId.startsWith('stairs')
+                              ? project.config.defaultWallHeightMm
+                              : item.heightMm,
                             rotationDeg: 0,
                           });
                         }}
