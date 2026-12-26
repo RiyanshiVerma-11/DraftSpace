@@ -1,0 +1,206 @@
+import type { ResolvedAiCredentials } from './envLoader.js';
+
+export type AiProviderChoice = 'auto' | 'gemini' | 'groq';
+
+export interface StructuredAiRequest {
+  provider: AiProviderChoice;
+  creds: ResolvedAiCredentials;
+  systemPrompt: string;
+  userPrompt: string;
+  imageDataUrl?: string;
+}
+
+export interface StructuredAiResult<T> {
+  data: T;
+  usedProvider: 'gemini' | 'groq';
+  model: string;
+}
+
+function stripJsonFences(text: string): string {
+  const trimmed = text.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced) return fenced[1].trim();
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    return trimmed.slice(firstBrace, lastBrace + 1);
+  }
+  return trimmed;
+}
+
+function parseDataUrl(dataUrl: string): { mimeType: string; data: string } | null {
+  const m = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!m) return null;
+  return { mimeType: m[1], data: m[2] };
+}
+
+export async function callGeminiJson<T>(opts: {
+  apiKey: string;
+  systemPrompt: string;
+  userPrompt: string;
+  imageDataUrl?: string;
+}): Promise<{ data: T; model: string }> {
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  const parts: Array<Record<string, unknown>> = [
+    { text: `${opts.systemPrompt}\n\n${opts.userPrompt}` },
+  ];
+
+  if (opts.imageDataUrl) {
+    const parsed = parseDataUrl(opts.imageDataUrl);
+    if (parsed) {
+      parts.push({
+        inlineData: {
+          mimeType: parsed.mimeType,
+          data: parsed.data,
+        },
+      });
+    }
+  }
+
+  let lastError = 'Gemini request failed';
+  for (const model of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+      opts.apiKey
+    )}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.2,
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      lastError = errBody.error?.message || `Gemini HTTP ${res.status}`;
+      if (res.status === 404) continue; // Try fallback model name
+      throw new Error(lastError);
+    }
+
+    const payload = (await res.json()) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string }> };
+      }>;
+    };
+    const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+    const jsonText = stripJsonFences(rawText);
+    return { data: JSON.parse(jsonText) as T, model };
+  }
+
+  throw new Error(lastError);
+}
+
+export async function callGroqJson<T>(opts: {
+  apiKey: string;
+  systemPrompt: string;
+  userPrompt: string;
+  imageDataUrl?: string;
+}): Promise<{ data: T; model: string }> {
+  const model = opts.imageDataUrl
+    ? 'meta-llama/llama-4-scout-17b-16e-instruct'
+    : 'llama-3.3-70b-versatile';
+
+  const userContent: unknown = opts.imageDataUrl
+    ? [
+        { type: 'text', text: opts.userPrompt },
+        { type: 'image_url', image_url: { url: opts.imageDataUrl } },
+      ]
+    : opts.userPrompt;
+
+  const body: Record<string, unknown> = {
+    model,
+    temperature: 0.2,
+    messages: [
+      { role: 'system', content: `${opts.systemPrompt}\nReturn ONLY valid JSON.` },
+      { role: 'user', content: userContent },
+    ],
+  };
+
+  if (!opts.imageDataUrl) {
+    body.response_format = { type: 'json_object' };
+  }
+
+  const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${opts.apiKey}`,
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as {
+      error?: { message?: string };
+    };
+    throw new Error(errBody.error?.message || `Groq HTTP ${res.status}`);
+  }
+
+  const payload = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const rawText = payload.choices?.[0]?.message?.content ?? '';
+  const jsonText = stripJsonFences(rawText);
+  return { data: JSON.parse(jsonText) as T, model };
+}
+
+export async function invokeStructuredAi<T>(
+  req: StructuredAiRequest
+): Promise<StructuredAiResult<T>> {
+  const order: Array<'gemini' | 'groq'> =
+    req.provider === 'gemini'
+      ? ['gemini', 'groq']
+      : req.provider === 'groq'
+        ? ['groq', 'gemini']
+        : ['gemini', 'groq'];
+
+  // When a specific provider is explicitly requested, try it first; only fall back if unconfigured?
+  // Better: if explicitly 'gemini' or 'groq', only use that provider unless in 'auto'.
+  const candidates =
+    req.provider === 'auto'
+      ? order
+      : ([req.provider] as Array<'gemini' | 'groq'>);
+
+  const errors: string[] = [];
+
+  for (const p of candidates) {
+    if (p === 'gemini' && req.creds.geminiKey) {
+      try {
+        const res = await callGeminiJson<T>({
+          apiKey: req.creds.geminiKey,
+          systemPrompt: req.systemPrompt,
+          userPrompt: req.userPrompt,
+          imageDataUrl: req.imageDataUrl,
+        });
+        return { data: res.data, usedProvider: 'gemini', model: res.model };
+      } catch (err) {
+        errors.push(
+          `Gemini: ${err instanceof Error ? err.message : 'failed'}`
+        );
+      }
+    } else if (p === 'groq' && req.creds.groqKey) {
+      try {
+        const res = await callGroqJson<T>({
+          apiKey: req.creds.groqKey,
+          systemPrompt: req.systemPrompt,
+          userPrompt: req.userPrompt,
+          imageDataUrl: req.imageDataUrl,
+        });
+        return { data: res.data, usedProvider: 'groq', model: res.model };
+      } catch (err) {
+        errors.push(`Groq: ${err instanceof Error ? err.message : 'failed'}`);
+      }
+    }
+  }
+
+  if (errors.length === 0) {
+    throw new Error('NO_API_KEY_CONFIGURED');
+  }
+  throw new Error(errors.join(' | '));
+}

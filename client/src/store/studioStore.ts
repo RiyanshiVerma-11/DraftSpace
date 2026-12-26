@@ -1,0 +1,1579 @@
+import { create } from 'zustand';
+import type {
+  BlueprintUnderlay,
+  FloorLevel,
+  FloorMaterialId,
+  FloorPlanProject,
+  FurnitureItem,
+  LShapeCorner,
+  MepItem,
+  MepItemType,
+  MepRun,
+  MepRunType,
+  Opening,
+  OpeningType,
+  Point2D,
+  ProjectConfig,
+  RoomType,
+  RoomZone,
+  StructuralPillar,
+  UnitType,
+  WallRole,
+  WallSegment,
+} from '../types/floorplan.ts';
+import { generateAutoFurnishForRoom } from '../core/autoFurnish.ts';
+import {
+  closestPointOnSegment,
+  dist,
+  lerp,
+  normalize,
+  pointInPolygon,
+  sub,
+} from '../core/geometry.ts';
+import { generateBoundaryWalls } from '../core/plotGenerator.ts';
+import { detectRooms, getRoomFill } from '../core/roomDetector.ts';
+import { createWallId } from '../core/shapes.ts';
+import { addShapeWallsWithMerge, addWallWithMerge } from '../core/wallOps.ts';
+
+export type StudioTool =
+  | 'select'
+  | 'wall'
+  | 'shape'
+  | 'opening'
+  | 'furniture'
+  | 'pillar'
+  | 'mep'
+  | 'blueprint'
+  | 'measure'
+  | 'pan';
+
+export type ShapePresetKind = 'square' | 'rectangle' | 'l-shape' | 'u-shape';
+
+interface HistorySnapshot {
+  config: ProjectConfig;
+  walls: WallSegment[];
+  openings: Opening[];
+  rooms: RoomZone[];
+  furniture: FurnitureItem[];
+  pillars: StructuralPillar[];
+  mepItems: MepItem[];
+  mepRuns: MepRun[];
+  floors: FloorLevel[];
+  activeFloorIndex: number;
+}
+
+export interface CameraState {
+  panX: number;
+  panY: number;
+  zoomPxPerMm: number;
+}
+
+interface StudioState {
+  project: FloorPlanProject | null;
+  past: HistorySnapshot[];
+  future: HistorySnapshot[];
+
+  activeTool: StudioTool;
+  drawWallRole: WallRole;
+  wallChainMode: boolean;
+  customDrawThicknessMm: number | null;
+  activeShapeKind: ShapePresetKind;
+  shapeRotationCorner: LShapeCorner;
+  activeOpeningType: OpeningType;
+  activeCatalogFurnitureId: string;
+  activePillarShape: 'square' | 'round';
+  activePillarSizeMm: number;
+  calibratingBlueprint: boolean;
+
+  selectedWallId: string | null;
+  selectedOpeningId: string | null;
+  selectedFurnitureId: string | null;
+  selectedRoomId: string | null;
+  selectedPillarId: string | null;
+
+  viewMode: '2d' | 'split' | '3d';
+  showAllFloors3D: boolean;
+  gridEnabled: boolean;
+  snapEnabled: boolean;
+  orthoEnabled: boolean;
+  dimensionsEnabled: boolean;
+  saveStatus: 'saved' | 'saving' | 'dirty' | 'error';
+  camera: CameraState;
+
+  loadProject: (proj: FloorPlanProject) => void;
+  setCamera: (cam: CameraState) => void;
+  fitToViewport: (widthPx: number, heightPx: number) => void;
+
+  setTool: (tool: StudioTool) => void;
+  setDrawWallRole: (role: WallRole) => void;
+  setWallChainMode: (chain: boolean) => void;
+  setCustomDrawThicknessMm: (mm: number | null) => void;
+  setActiveShapeKind: (kind: ShapePresetKind) => void;
+  cycleShapeCorner: () => void;
+  setActiveOpeningType: (type: OpeningType) => void;
+  setActiveCatalogFurnitureId: (id: string) => void;
+  setActivePillarShape: (shape: 'square' | 'round') => void;
+  setActivePillarSizeMm: (mm: number) => void;
+  setCalibratingBlueprint: (active: boolean) => void;
+
+  setViewMode: (mode: '2d' | 'split' | '3d') => void;
+  toggleAllFloors3D: () => void;
+  setSunHour: (hour: number) => void;
+  toggleGrid: () => void;
+  toggleSnap: () => void;
+  toggleOrtho: () => void;
+  toggleDimensions: () => void;
+
+  selectWall: (id: string | null) => void;
+  selectOpening: (id: string | null) => void;
+  selectFurniture: (id: string | null) => void;
+  selectRoom: (id: string | null) => void;
+  selectPillar: (id: string | null) => void;
+  clearSelection: () => void;
+
+  setSaveStatus: (status: StudioState['saveStatus']) => void;
+  renameProject: (name: string) => void;
+  setUnit: (unit: UnitType) => void;
+  updateConfig: (patch: Partial<ProjectConfig>, rebuildBoundary?: boolean) => void;
+
+  commitWall: (start: Point2D, end: Point2D, thicknessOverrideMm?: number) => void;
+  commitShapeWalls: (shapeWalls: WallSegment[]) => void;
+  beginDragSnapshot: () => void;
+  previewMoveWallEndpoint: (
+    wallId: string,
+    endWhich: 'start' | 'end',
+    nextPt: Point2D
+  ) => void;
+  previewMoveWallWhole: (
+    wallId: string,
+    deltaMm: Point2D,
+    initialWalls: WallSegment[]
+  ) => void;
+  finalizeWallGeometryChange: () => void;
+
+  updateWall: (
+    wallId: string,
+    patch: Partial<WallSegment> & { newLengthMm?: number }
+  ) => void;
+  splitWallAtMidpoint: (wallId: string) => void;
+  deleteWall: (wallId: string) => void;
+
+  addOpening: (opening: Omit<Opening, 'id'>) => void;
+  updateOpening: (id: string, patch: Partial<Opening>) => void;
+  deleteOpening: (id: string) => void;
+
+  addFurniture: (item: Omit<FurnitureItem, 'id'>) => void;
+  autoFurnishRoom: (roomId: string) => number;
+  clearRoomFurniture: (roomId: string) => void;
+  setShareId: (shareId: string | null) => void;
+  previewMoveFurniture: (id: string, x: number, y: number) => void;
+  updateFurniture: (id: string, patch: Partial<FurnitureItem>) => void;
+  duplicateFurniture: (id: string) => void;
+  deleteFurniture: (id: string) => void;
+
+  addPillar: (pillar: Omit<StructuralPillar, 'id'>) => void;
+  previewMovePillar: (id: string, x: number, y: number) => void;
+  updatePillar: (id: string, patch: Partial<StructuralPillar>) => void;
+  deletePillar: (id: string) => void;
+
+  setUnderlay: (underlay: BlueprintUnderlay | null) => void;
+  updateUnderlay: (patch: Partial<BlueprintUnderlay>) => void;
+  calibrateUnderlayScale: (measuredDistMm: number, realDistMm: number) => void;
+
+  addFloor: (copyBoundaryFromBelow: boolean) => void;
+  switchFloor: (index: number) => void;
+  renameFloor: (index: number, name: string) => void;
+  deleteFloor: (index: number) => void;
+
+  updateRoom: (
+    id: string,
+    patch: { name?: string; type?: RoomType; materialId?: FloorMaterialId }
+  ) => void;
+
+  showVastuGrid: boolean;
+  showMepLayer: boolean;
+  showBelowGhost: boolean;
+  activeMepType: MepItemType;
+  activeMepRunType: MepRunType;
+  selectedMepId: string | null;
+  selectedMepRunId: string | null;
+
+  toggleVastuGrid: () => void;
+  toggleMepLayer: () => void;
+  toggleBelowGhost: () => void;
+  setActiveMepType: (t: MepItemType) => void;
+  setActiveMepRunType: (t: MepRunType) => void;
+  selectMep: (id: string | null) => void;
+  selectMepRun: (id: string | null) => void;
+  addMepItem: (item: Omit<MepItem, 'id'>) => void;
+  previewMoveMepItem: (id: string, x: number, y: number) => void;
+  updateMepItem: (id: string, patch: Partial<MepItem>) => void;
+  deleteMepItem: (id: string) => void;
+  addMepRun: (run: Omit<MepRun, 'id'>) => void;
+  deleteMepRun: (id: string) => void;
+  applyGeneratedFloorPlan: (generated: {
+    config?: Partial<ProjectConfig>;
+    walls: WallSegment[];
+    openings: Opening[];
+    furniture: FurnitureItem[];
+    roomHints?: Array<{ x: number; y: number; name: string; type: RoomType }>;
+  }) => void;
+  addTracedWalls: (
+    walls: Array<{
+      start: Point2D;
+      end: Point2D;
+      thicknessMm?: number;
+      role?: WallRole;
+    }>
+  ) => number;
+
+  undo: () => void;
+  redo: () => void;
+}
+
+const CORNERS: LShapeCorner[] = ['tr', 'br', 'bl', 'tl'];
+
+function ensureFloors(proj: FloorPlanProject): {
+  floors: FloorLevel[];
+  activeFloorIndex: number;
+} {
+  if (proj.floors && proj.floors.length > 0) {
+    const idx = Math.max(
+      0,
+      Math.min(proj.activeFloorIndex ?? 0, proj.floors.length - 1)
+    );
+    return { floors: proj.floors, activeFloorIndex: idx };
+  }
+  const initialFloor: FloorLevel = {
+    id: 'floor-0',
+    name: 'Ground Floor',
+    levelIndex: 0,
+    floorHeightMm: proj.config.defaultWallHeightMm,
+    walls: proj.walls,
+    openings: proj.openings ?? [],
+    rooms: proj.rooms ?? [],
+    furniture: proj.furniture ?? [],
+    pillars: proj.pillars ?? [],
+    mepItems: proj.mepItems ?? [],
+    mepRuns: proj.mepRuns ?? [],
+  };
+  return { floors: [initialFloor], activeFloorIndex: 0 };
+}
+
+function applyFloorPatch(
+  proj: FloorPlanProject,
+  patch: Partial<
+    Pick<
+      FloorPlanProject,
+      'walls' | 'openings' | 'rooms' | 'furniture' | 'pillars' | 'mepItems' | 'mepRuns'
+    >
+  >,
+  nextConfig?: ProjectConfig
+): FloorPlanProject {
+  const { floors, activeFloorIndex } = ensureFloors(proj);
+  const nextWalls = patch.walls ?? proj.walls;
+  const nextOpenings = patch.openings ?? proj.openings;
+  const nextRooms = patch.rooms ?? proj.rooms;
+  const nextFurniture = patch.furniture ?? proj.furniture;
+  const nextPillars = patch.pillars ?? proj.pillars ?? [];
+  const nextMepItems = patch.mepItems ?? proj.mepItems ?? [];
+  const nextMepRuns = patch.mepRuns ?? proj.mepRuns ?? [];
+  const cfg = nextConfig ?? proj.config;
+
+  const updatedFloors = floors.map((fl, i) =>
+    i === activeFloorIndex
+      ? {
+          ...fl,
+          floorHeightMm: cfg.defaultWallHeightMm,
+          walls: nextWalls,
+          openings: nextOpenings,
+          rooms: nextRooms,
+          furniture: nextFurniture,
+          pillars: nextPillars,
+          mepItems: nextMepItems,
+          mepRuns: nextMepRuns,
+        }
+      : fl
+  );
+
+  return {
+    ...proj,
+    config: cfg,
+    walls: nextWalls,
+    openings: nextOpenings,
+    rooms: nextRooms,
+    furniture: nextFurniture,
+    pillars: nextPillars,
+    mepItems: nextMepItems,
+    mepRuns: nextMepRuns,
+    floors: updatedFloors,
+    activeFloorIndex,
+  };
+}
+
+function takeSnapshot(project: FloorPlanProject): HistorySnapshot {
+  const { floors, activeFloorIndex } = ensureFloors(project);
+  return structuredClone({
+    config: project.config,
+    walls: project.walls,
+    openings: project.openings,
+    rooms: project.rooms,
+    furniture: project.furniture,
+    pillars: project.pillars ?? [],
+    mepItems: project.mepItems ?? [],
+    mepRuns: project.mepRuns ?? [],
+    floors,
+    activeFloorIndex,
+  });
+}
+
+function pushPast(
+  state: StudioState
+): { past: HistorySnapshot[]; future: HistorySnapshot[] } {
+  if (!state.project) return { past: state.past, future: [] };
+  const nextPast = [...state.past.slice(-39), takeSnapshot(state.project)];
+  return { past: nextPast, future: [] };
+}
+
+export const useStudioStore = create<StudioState>((set, get) => ({
+  project: null,
+  past: [],
+  future: [],
+
+  activeTool: 'select',
+  drawWallRole: 'interior',
+  wallChainMode: true,
+  customDrawThicknessMm: null,
+  activeShapeKind: 'rectangle',
+  shapeRotationCorner: 'tr',
+  activeOpeningType: 'door-single',
+  activeCatalogFurnitureId: 'sofa-3seat',
+  activePillarShape: 'square',
+  activePillarSizeMm: 300,
+  calibratingBlueprint: false,
+
+  selectedWallId: null,
+  selectedOpeningId: null,
+  selectedFurnitureId: null,
+  selectedRoomId: null,
+  selectedPillarId: null,
+  selectedMepId: null,
+  selectedMepRunId: null,
+
+  viewMode: '2d',
+  showAllFloors3D: true,
+  showVastuGrid: false,
+  showMepLayer: false,
+  showBelowGhost: true,
+  activeMepType: 'switchboard',
+  activeMepRunType: 'electrical-conduit',
+  gridEnabled: true,
+  snapEnabled: true,
+  orthoEnabled: true,
+  dimensionsEnabled: true,
+  saveStatus: 'saved',
+  camera: { panX: 80, panY: 80, zoomPxPerMm: 0.04 },
+
+  loadProject: (proj) => {
+    const { floors, activeFloorIndex } = ensureFloors(proj);
+    const activeFloor = floors[activeFloorIndex];
+    const walls = activeFloor?.walls ?? proj.walls;
+    const rooms = detectRooms(walls, activeFloor?.rooms ?? proj.rooms ?? []);
+    const normalized: FloorPlanProject = {
+      ...proj,
+      config: {
+        ...proj.config,
+        defaultDoorHeightMm: proj.config.defaultDoorHeightMm ?? 2133.6,
+      },
+      walls,
+      openings: activeFloor?.openings ?? proj.openings ?? [],
+      furniture: activeFloor?.furniture ?? proj.furniture ?? [],
+      pillars: activeFloor?.pillars ?? proj.pillars ?? [],
+      mepItems: activeFloor?.mepItems ?? proj.mepItems ?? [],
+      mepRuns: activeFloor?.mepRuns ?? proj.mepRuns ?? [],
+      rooms,
+      floors: floors.map((fl, i) =>
+        i === activeFloorIndex
+          ? {
+              ...fl,
+              rooms,
+              mepItems: fl.mepItems ?? proj.mepItems ?? [],
+              mepRuns: fl.mepRuns ?? proj.mepRuns ?? [],
+            }
+          : fl
+      ),
+      activeFloorIndex,
+    };
+    set({
+      project: normalized,
+      past: [],
+      future: [],
+      selectedWallId: null,
+      selectedOpeningId: null,
+      selectedFurnitureId: null,
+      selectedRoomId: null,
+      selectedPillarId: null,
+      selectedMepId: null,
+      selectedMepRunId: null,
+      calibratingBlueprint: false,
+      saveStatus: 'saved',
+    });
+  },
+
+  setCamera: (camera) => set({ camera }),
+
+  fitToViewport: (widthPx, heightPx) => {
+    const proj = get().project;
+    if (!proj || widthPx < 20 || heightPx < 20) return;
+
+    let minX = 0;
+    let minY = 0;
+    let maxX = proj.config.breadthMm;
+    let maxY = proj.config.lengthMm;
+
+    for (const w of proj.walls) {
+      minX = Math.min(minX, w.start.x, w.end.x);
+      minY = Math.min(minY, w.start.y, w.end.y);
+      maxX = Math.max(maxX, w.start.x, w.end.x);
+      maxY = Math.max(maxY, w.start.y, w.end.y);
+    }
+
+    const spanX = Math.max(1000, maxX - minX);
+    const spanY = Math.max(1000, maxY - minY);
+    const pad = 110;
+    const zoom = Math.min(
+      Math.max(20, widthPx - pad * 2) / spanX,
+      Math.max(20, heightPx - pad * 2) / spanY
+    );
+    const panX = (widthPx - spanX * zoom) / 2 - minX * zoom;
+    const panY = (heightPx - spanY * zoom) / 2 - minY * zoom;
+
+    set({ camera: { panX, panY, zoomPxPerMm: zoom } });
+  },
+
+  setTool: (activeTool) => set({ activeTool, calibratingBlueprint: false }),
+  setDrawWallRole: (drawWallRole) => set({ drawWallRole }),
+  setWallChainMode: (wallChainMode) => set({ wallChainMode }),
+  setCustomDrawThicknessMm: (customDrawThicknessMm) =>
+    set({ customDrawThicknessMm }),
+  setActiveShapeKind: (activeShapeKind) => set({ activeShapeKind }),
+  cycleShapeCorner: () =>
+    set((s) => ({
+      shapeRotationCorner:
+        CORNERS[(CORNERS.indexOf(s.shapeRotationCorner) + 1) % CORNERS.length],
+    })),
+  setActiveOpeningType: (activeOpeningType) => set({ activeOpeningType }),
+  setActiveCatalogFurnitureId: (activeCatalogFurnitureId) =>
+    set({ activeCatalogFurnitureId }),
+  setActivePillarShape: (activePillarShape) => set({ activePillarShape }),
+  setActivePillarSizeMm: (activePillarSizeMm) => set({ activePillarSizeMm }),
+  setCalibratingBlueprint: (calibratingBlueprint) =>
+    set({ calibratingBlueprint }),
+
+  setViewMode: (viewMode) => set({ viewMode }),
+  toggleAllFloors3D: () =>
+    set((s) => ({ showAllFloors3D: !s.showAllFloors3D })),
+  setSunHour: (hour) =>
+    set((s) => {
+      if (!s.project) return s;
+      return {
+        project: {
+          ...s.project,
+          config: { ...s.project.config, sunHour: hour },
+        },
+        saveStatus: 'dirty',
+      };
+    }),
+  toggleGrid: () => set((s) => ({ gridEnabled: !s.gridEnabled })),
+  toggleSnap: () => set((s) => ({ snapEnabled: !s.snapEnabled })),
+  toggleOrtho: () => set((s) => ({ orthoEnabled: !s.orthoEnabled })),
+  toggleDimensions: () =>
+    set((s) => ({ dimensionsEnabled: !s.dimensionsEnabled })),
+
+  selectWall: (id) =>
+    set({
+      selectedWallId: id,
+      selectedOpeningId: null,
+      selectedFurnitureId: null,
+      selectedRoomId: null,
+      selectedPillarId: null,
+    }),
+  selectOpening: (id) =>
+    set({
+      selectedWallId: null,
+      selectedOpeningId: id,
+      selectedFurnitureId: null,
+      selectedRoomId: null,
+      selectedPillarId: null,
+    }),
+  selectFurniture: (id) =>
+    set({
+      selectedWallId: null,
+      selectedOpeningId: null,
+      selectedFurnitureId: id,
+      selectedRoomId: null,
+      selectedPillarId: null,
+    }),
+  selectRoom: (id) =>
+    set({
+      selectedWallId: null,
+      selectedOpeningId: null,
+      selectedFurnitureId: null,
+      selectedRoomId: id,
+      selectedPillarId: null,
+    }),
+  selectPillar: (id) =>
+    set({
+      selectedWallId: null,
+      selectedOpeningId: null,
+      selectedFurnitureId: null,
+      selectedRoomId: null,
+      selectedPillarId: id,
+    }),
+  clearSelection: () =>
+    set({
+      selectedWallId: null,
+      selectedOpeningId: null,
+      selectedFurnitureId: null,
+      selectedRoomId: null,
+      selectedPillarId: null,
+    }),
+
+  setSaveStatus: (saveStatus) => set({ saveStatus }),
+
+  renameProject: (name) =>
+    set((s) => {
+      if (!s.project) return s;
+      return {
+        project: { ...s.project, name },
+        saveStatus: 'dirty',
+      };
+    }),
+
+  setUnit: (unit) =>
+    set((s) => {
+      if (!s.project) return s;
+      return {
+        project: {
+          ...s.project,
+          config: { ...s.project.config, unit },
+        },
+        saveStatus: 'dirty',
+      };
+    }),
+
+  updateConfig: (patch, rebuildBoundary = false) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      const nextConfig: ProjectConfig = { ...s.project.config, ...patch };
+
+      let nextWalls = s.project.walls.map((w) => {
+        let updated = { ...w };
+        if (
+          patch.boundaryWallWidthMm !== undefined &&
+          w.role === 'boundary' &&
+          !w.customThickness
+        ) {
+          updated.thicknessMm = patch.boundaryWallWidthMm;
+        }
+        if (
+          patch.innerWallWidthMm !== undefined &&
+          w.role === 'interior' &&
+          !w.customThickness
+        ) {
+          updated.thicknessMm = patch.innerWallWidthMm;
+        }
+        if (patch.defaultWallHeightMm !== undefined && !w.customHeight) {
+          updated.heightMm = patch.defaultWallHeightMm;
+        }
+        return updated;
+      });
+
+      if (rebuildBoundary) {
+        const interiorOnly = nextWalls.filter((w) => w.role !== 'boundary');
+        const rebuiltBoundary = generateBoundaryWalls(nextConfig);
+        nextWalls = [...rebuiltBoundary, ...interiorOnly];
+      }
+
+      const validWallIds = new Set(nextWalls.map((w) => w.id));
+      const nextOpenings = s.project.openings.filter((o) =>
+        validWallIds.has(o.wallId)
+      );
+      const nextRooms = detectRooms(nextWalls, s.project.rooms);
+
+      return {
+        ...hist,
+        project: applyFloorPatch(
+          s.project,
+          { walls: nextWalls, openings: nextOpenings, rooms: nextRooms },
+          nextConfig
+        ),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  commitWall: (start, end, thicknessOverrideMm) =>
+    set((s) => {
+      if (!s.project) return s;
+      if (dist(start, end) < 30) return s;
+      const hist = pushPast(s);
+
+      const role = s.drawWallRole;
+      const thicknessMm =
+        role === 'divider'
+          ? 24
+          : thicknessOverrideMm ??
+            s.customDrawThicknessMm ??
+            (role === 'boundary'
+              ? s.project.config.boundaryWallWidthMm
+              : s.project.config.innerWallWidthMm);
+
+      const newWall: WallSegment = {
+        id: createWallId(role === 'divider' ? 'div' : 'wall'),
+        start: { ...start },
+        end: { ...end },
+        thicknessMm,
+        heightMm: s.project.config.defaultWallHeightMm,
+        role,
+        alignment: 'center',
+        customThickness: Boolean(s.customDrawThicknessMm),
+      };
+
+      const nextWalls = addWallWithMerge(s.project.walls, newWall);
+      const nextRooms = detectRooms(nextWalls, s.project.rooms);
+
+      return {
+        ...hist,
+        project: applyFloorPatch(s.project, {
+          walls: nextWalls,
+          rooms: nextRooms,
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  commitShapeWalls: (shapeWalls) =>
+    set((s) => {
+      if (!s.project || shapeWalls.length === 0) return s;
+      const hist = pushPast(s);
+      const nextWalls = addShapeWallsWithMerge(s.project.walls, shapeWalls);
+      const nextRooms = detectRooms(nextWalls, s.project.rooms);
+      return {
+        ...hist,
+        project: applyFloorPatch(s.project, {
+          walls: nextWalls,
+          rooms: nextRooms,
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  beginDragSnapshot: () =>
+    set((s) => {
+      if (!s.project) return s;
+      return pushPast(s);
+    }),
+
+  previewMoveWallEndpoint: (wallId, endWhich, nextPt) =>
+    set((s) => {
+      if (!s.project) return s;
+      const target = s.project.walls.find((w) => w.id === wallId);
+      if (!target || target.locked) return s;
+      const oldPt = endWhich === 'start' ? target.start : target.end;
+
+      const nextWalls = s.project.walls.map((w) => {
+        const matchStart = dist(w.start, oldPt) <= 5;
+        const matchEnd = dist(w.end, oldPt) <= 5;
+        if (w.id === wallId) {
+          return {
+            ...w,
+            start: endWhich === 'start' ? { ...nextPt } : w.start,
+            end: endWhich === 'end' ? { ...nextPt } : w.end,
+          };
+        }
+        if (matchStart || matchEnd) {
+          return {
+            ...w,
+            start: matchStart ? { ...nextPt } : w.start,
+            end: matchEnd ? { ...nextPt } : w.end,
+          };
+        }
+        return w;
+      });
+
+      return {
+        project: applyFloorPatch(s.project, { walls: nextWalls }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  previewMoveWallWhole: (wallId, deltaMm, initialWalls) =>
+    set((s) => {
+      if (!s.project) return s;
+      const orig = initialWalls.find((w) => w.id === wallId);
+      if (!orig || orig.locked) return s;
+
+      const dir = normalize(sub(orig.end, orig.start));
+      const perp = { x: -dir.y, y: dir.x };
+      const proj = deltaMm.x * perp.x + deltaMm.y * perp.y;
+      const offset = { x: perp.x * proj, y: perp.y * proj };
+
+      const newStart = {
+        x: orig.start.x + offset.x,
+        y: orig.start.y + offset.y,
+      };
+      const newEnd = { x: orig.end.x + offset.x, y: orig.end.y + offset.y };
+
+      const nextWalls = initialWalls.map((w) => {
+        if (w.id === wallId) {
+          return { ...w, start: newStart, end: newEnd };
+        }
+        let nextS = w.start;
+        let nextE = w.end;
+        if (dist(w.start, orig.start) <= 5) nextS = { ...newStart };
+        else if (dist(w.start, orig.end) <= 5) nextS = { ...newEnd };
+        if (dist(w.end, orig.start) <= 5) nextE = { ...newStart };
+        else if (dist(w.end, orig.end) <= 5) nextE = { ...newEnd };
+        if (nextS !== w.start || nextE !== w.end) {
+          return { ...w, start: nextS, end: nextE };
+        }
+        return w;
+      });
+
+      return {
+        project: applyFloorPatch(s.project, { walls: nextWalls }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  finalizeWallGeometryChange: () =>
+    set((s) => {
+      if (!s.project) return s;
+      const nextRooms = detectRooms(s.project.walls, s.project.rooms);
+      return {
+        project: applyFloorPatch(s.project, { rooms: nextRooms }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  updateWall: (wallId, patch) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+
+      const nextWalls = s.project.walls.map((w) => {
+        if (w.id !== wallId) return w;
+        const next = { ...w, ...patch };
+        if (patch.newLengthMm && patch.newLengthMm >= 50) {
+          const dir = normalize(sub(w.end, w.start));
+          next.end = {
+            x: w.start.x + dir.x * patch.newLengthMm,
+            y: w.start.y + dir.y * patch.newLengthMm,
+          };
+        }
+        delete (next as { newLengthMm?: number }).newLengthMm;
+        return next;
+      });
+
+      const nextRooms = detectRooms(nextWalls, s.project.rooms);
+      return {
+        ...hist,
+        project: applyFloorPatch(s.project, {
+          walls: nextWalls,
+          rooms: nextRooms,
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  splitWallAtMidpoint: (wallId) =>
+    set((s) => {
+      if (!s.project) return s;
+      const target = s.project.walls.find((w) => w.id === wallId);
+      if (!target || dist(target.start, target.end) < 200) return s;
+      const hist = pushPast(s);
+      const mid = lerp(target.start, target.end, 0.5);
+      const nextWalls = s.project.walls.flatMap((w) => {
+        if (w.id !== wallId) return [w];
+        return [
+          { ...w, end: mid },
+          { ...w, id: createWallId('wall'), start: mid },
+        ];
+      });
+      const nextRooms = detectRooms(nextWalls, s.project.rooms);
+      return {
+        ...hist,
+        project: applyFloorPatch(s.project, {
+          walls: nextWalls,
+          rooms: nextRooms,
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  deleteWall: (wallId) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      const nextWalls = s.project.walls.filter((w) => w.id !== wallId);
+      const nextOpenings = s.project.openings.filter((o) => o.wallId !== wallId);
+      const nextRooms = detectRooms(nextWalls, s.project.rooms);
+      return {
+        ...hist,
+        selectedWallId: s.selectedWallId === wallId ? null : s.selectedWallId,
+        project: applyFloorPatch(s.project, {
+          walls: nextWalls,
+          openings: nextOpenings,
+          rooms: nextRooms,
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  addOpening: (opening) =>
+    set((s) => {
+      if (!s.project) return s;
+      const host = s.project.walls.find((w) => w.id === opening.wallId);
+      if (!host) return s;
+      const hist = pushPast(s);
+      const created: Opening = {
+        ...opening,
+        id: createWallId('open'),
+      };
+      return {
+        ...hist,
+        selectedOpeningId: created.id,
+        selectedWallId: null,
+        selectedFurnitureId: null,
+        selectedRoomId: null,
+        selectedPillarId: null,
+        project: applyFloorPatch(s.project, {
+          openings: [...s.project.openings, created],
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  updateOpening: (id, patch) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      return {
+        ...hist,
+        project: applyFloorPatch(s.project, {
+          openings: s.project.openings.map((o) =>
+            o.id === id ? { ...o, ...patch } : o
+          ),
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  deleteOpening: (id) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      return {
+        ...hist,
+        selectedOpeningId: s.selectedOpeningId === id ? null : s.selectedOpeningId,
+        project: applyFloorPatch(s.project, {
+          openings: s.project.openings.filter((o) => o.id !== id),
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  addFurniture: (item) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      const created: FurnitureItem = {
+        ...item,
+        id: createWallId('furn'),
+      };
+      return {
+        ...hist,
+        selectedFurnitureId: created.id,
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedRoomId: null,
+        selectedPillarId: null,
+        project: applyFloorPatch(s.project, {
+          furniture: [...s.project.furniture, created],
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  autoFurnishRoom: (roomId) => {
+    const state = get();
+    if (!state.project) return 0;
+    const room = state.project.rooms.find((r) => r.id === roomId);
+    if (!room) return 0;
+
+    const generated = generateAutoFurnishForRoom(
+      room,
+      state.project.walls,
+      state.project.openings
+    );
+    if (generated.length === 0) return 0;
+
+    const hist = pushPast(state);
+    // Replace existing items inside this room cleanly so re-clicking Auto-Furnish updates cleanly
+    const outsideRoom = state.project.furniture.filter(
+      (f) => !pointInPolygon({ x: f.x, y: f.y }, room.polygon)
+    );
+    const created: FurnitureItem[] = generated.map((item) => ({
+      ...item,
+      id: createWallId('furn'),
+    }));
+
+    set({
+      ...hist,
+      project: applyFloorPatch(state.project, {
+        furniture: [...outsideRoom, ...created],
+      }),
+      saveStatus: 'dirty',
+    });
+    return created.length;
+  },
+
+  clearRoomFurniture: (roomId) =>
+    set((s) => {
+      if (!s.project) return s;
+      const room = s.project.rooms.find((r) => r.id === roomId);
+      if (!room) return s;
+      const hist = pushPast(s);
+      const remaining = s.project.furniture.filter(
+        (f) => !pointInPolygon({ x: f.x, y: f.y }, room.polygon)
+      );
+      return {
+        ...hist,
+        project: applyFloorPatch(s.project, { furniture: remaining }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  setShareId: (shareId) =>
+    set((s) => {
+      if (!s.project) return s;
+      return {
+        project: { ...s.project, shareId },
+      };
+    }),
+
+  previewMoveFurniture: (id, x, y) =>
+    set((s) => {
+      if (!s.project) return s;
+      return {
+        project: applyFloorPatch(s.project, {
+          furniture: s.project.furniture.map((f) =>
+            f.id === id ? { ...f, x, y } : f
+          ),
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  updateFurniture: (id, patch) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      return {
+        ...hist,
+        project: applyFloorPatch(s.project, {
+          furniture: s.project.furniture.map((f) =>
+            f.id === id ? { ...f, ...patch } : f
+          ),
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  duplicateFurniture: (id) =>
+    set((s) => {
+      if (!s.project) return s;
+      const src = s.project.furniture.find((f) => f.id === id);
+      if (!src) return s;
+      const hist = pushPast(s);
+      const copy: FurnitureItem = {
+        ...src,
+        id: createWallId('furn'),
+        x: src.x + 350,
+        y: src.y + 350,
+      };
+      return {
+        ...hist,
+        selectedFurnitureId: copy.id,
+        project: applyFloorPatch(s.project, {
+          furniture: [...s.project.furniture, copy],
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  deleteFurniture: (id) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      return {
+        ...hist,
+        selectedFurnitureId:
+          s.selectedFurnitureId === id ? null : s.selectedFurnitureId,
+        project: applyFloorPatch(s.project, {
+          furniture: s.project.furniture.filter((f) => f.id !== id),
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  addPillar: (pillar) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      const created: StructuralPillar = {
+        ...pillar,
+        id: createWallId('pillar'),
+      };
+      const prev = s.project.pillars ?? [];
+      return {
+        ...hist,
+        selectedPillarId: created.id,
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedFurnitureId: null,
+        selectedRoomId: null,
+        selectedMepId: null,
+        selectedMepRunId: null,
+        project: applyFloorPatch(s.project, {
+          pillars: [...prev, created],
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  previewMovePillar: (id, x, y) =>
+    set((s) => {
+      if (!s.project) return s;
+      const prev = s.project.pillars ?? [];
+      return {
+        project: applyFloorPatch(s.project, {
+          pillars: prev.map((p) => (p.id === id ? { ...p, x, y } : p)),
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  updatePillar: (id, patch) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      const prev = s.project.pillars ?? [];
+      return {
+        ...hist,
+        project: applyFloorPatch(s.project, {
+          pillars: prev.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  deletePillar: (id) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      const prev = s.project.pillars ?? [];
+      return {
+        ...hist,
+        selectedPillarId:
+          s.selectedPillarId === id ? null : s.selectedPillarId,
+        project: applyFloorPatch(s.project, {
+          pillars: prev.filter((p) => p.id !== id),
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  setUnderlay: (underlay) =>
+    set((s) => {
+      if (!s.project) return s;
+      return {
+        project: { ...s.project, underlay },
+        calibratingBlueprint: false,
+        saveStatus: 'dirty',
+      };
+    }),
+
+  updateUnderlay: (patch) =>
+    set((s) => {
+      if (!s.project || !s.project.underlay) return s;
+      return {
+        project: {
+          ...s.project,
+          underlay: { ...s.project.underlay, ...patch },
+        },
+        saveStatus: 'dirty',
+      };
+    }),
+
+  calibrateUnderlayScale: (measuredDistMm, realDistMm) =>
+    set((s) => {
+      if (
+        !s.project ||
+        !s.project.underlay ||
+        measuredDistMm <= 10 ||
+        realDistMm <= 50
+      ) {
+        return s;
+      }
+      const ratio = realDistMm / measuredDistMm;
+      const ul = s.project.underlay;
+      return {
+        project: {
+          ...s.project,
+          underlay: {
+            ...ul,
+            widthMm: ul.widthMm * ratio,
+            heightMm: ul.heightMm * ratio,
+          },
+        },
+        calibratingBlueprint: false,
+        saveStatus: 'dirty',
+      };
+    }),
+
+  addFloor: (copyBoundaryFromBelow) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      const { floors } = ensureFloors(s.project);
+      const nextIdx = floors.length;
+      const prevFloor = floors[floors.length - 1];
+      const newWalls: WallSegment[] = copyBoundaryFromBelow
+        ? prevFloor.walls
+            .filter((w) => w.role === 'boundary')
+            .map((w) => ({
+              ...structuredClone(w),
+              id: createWallId(`f${nextIdx}-bw`),
+            }))
+        : generateBoundaryWalls(s.project.config, `f${nextIdx}-bw`);
+      const newRooms = detectRooms(newWalls, []);
+
+      const floorName =
+        nextIdx === 1
+          ? '1st Floor'
+          : nextIdx === 2
+            ? '2nd Floor'
+            : nextIdx === 3
+              ? '3rd Floor'
+              : `Floor ${nextIdx}`;
+
+      const newFloor: FloorLevel = {
+        id: createWallId('floor'),
+        name: floorName,
+        levelIndex: nextIdx,
+        floorHeightMm: s.project.config.defaultWallHeightMm,
+        walls: newWalls,
+        openings: [],
+        rooms: newRooms,
+        furniture: [],
+        pillars: [],
+        mepItems: [],
+        mepRuns: [],
+      };
+
+      const nextFloors = [...floors, newFloor];
+      return {
+        ...hist,
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedFurnitureId: null,
+        selectedRoomId: null,
+        selectedPillarId: null,
+        selectedMepId: null,
+        selectedMepRunId: null,
+        project: {
+          ...s.project,
+          floors: nextFloors,
+          activeFloorIndex: nextIdx,
+          walls: newFloor.walls,
+          openings: newFloor.openings,
+          rooms: newFloor.rooms,
+          furniture: newFloor.furniture,
+          pillars: newFloor.pillars,
+          mepItems: newFloor.mepItems ?? [],
+          mepRuns: newFloor.mepRuns ?? [],
+        },
+        saveStatus: 'dirty',
+      };
+    }),
+
+  switchFloor: (index) =>
+    set((s) => {
+      if (!s.project) return s;
+      const { floors } = ensureFloors(s.project);
+      if (index < 0 || index >= floors.length) return s;
+      const synced = applyFloorPatch(s.project, {});
+      const target = synced.floors![index];
+      return {
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedFurnitureId: null,
+        selectedRoomId: null,
+        selectedPillarId: null,
+        selectedMepId: null,
+        selectedMepRunId: null,
+        project: {
+          ...synced,
+          activeFloorIndex: index,
+          walls: target.walls,
+          openings: target.openings,
+          rooms: target.rooms,
+          furniture: target.furniture,
+          pillars: target.pillars,
+          mepItems: target.mepItems ?? [],
+          mepRuns: target.mepRuns ?? [],
+        },
+      };
+    }),
+
+  renameFloor: (index, name) =>
+    set((s) => {
+      if (!s.project) return s;
+      const { floors } = ensureFloors(s.project);
+      return {
+        project: {
+          ...s.project,
+          floors: floors.map((fl, i) =>
+            i === index ? { ...fl, name: name.trim() || fl.name } : fl
+          ),
+        },
+        saveStatus: 'dirty',
+      };
+    }),
+
+  deleteFloor: (index) =>
+    set((s) => {
+      if (!s.project) return s;
+      const { floors, activeFloorIndex } = ensureFloors(s.project);
+      if (floors.length <= 1 || index <= 0 || index >= floors.length) return s;
+      const hist = pushPast(s);
+      const nextFloors = floors
+        .filter((_, i) => i !== index)
+        .map((fl, i) => ({ ...fl, levelIndex: i }));
+      const nextActive = Math.min(activeFloorIndex, nextFloors.length - 1);
+      const target = nextFloors[nextActive];
+      return {
+        ...hist,
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedFurnitureId: null,
+        selectedRoomId: null,
+        selectedPillarId: null,
+        selectedMepId: null,
+        selectedMepRunId: null,
+        project: {
+          ...s.project,
+          floors: nextFloors,
+          activeFloorIndex: nextActive,
+          walls: target.walls,
+          openings: target.openings,
+          rooms: target.rooms,
+          furniture: target.furniture,
+          pillars: target.pillars,
+          mepItems: target.mepItems ?? [],
+          mepRuns: target.mepRuns ?? [],
+        },
+        saveStatus: 'dirty',
+      };
+    }),
+
+  updateRoom: (id, patch) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      const nextRooms = s.project.rooms.map((r) => {
+        if (r.id !== id) return r;
+        const nextType = patch.type ?? r.type;
+        return {
+          ...r,
+          ...patch,
+          fill: patch.type ? getRoomFill(nextType) : r.fill,
+        };
+      });
+      return {
+        ...hist,
+        project: applyFloorPatch(s.project, { rooms: nextRooms }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  toggleVastuGrid: () => set((s) => ({ showVastuGrid: !s.showVastuGrid })),
+  toggleMepLayer: () => set((s) => ({ showMepLayer: !s.showMepLayer })),
+  toggleBelowGhost: () => set((s) => ({ showBelowGhost: !s.showBelowGhost })),
+  setActiveMepType: (t) =>
+    set({ activeMepType: t, showMepLayer: true }),
+  setActiveMepRunType: (t) =>
+    set({ activeMepRunType: t, showMepLayer: true }),
+
+  selectMep: (id) =>
+    set({
+      selectedMepId: id,
+      selectedMepRunId: null,
+      selectedWallId: null,
+      selectedOpeningId: null,
+      selectedFurnitureId: null,
+      selectedRoomId: null,
+      selectedPillarId: null,
+    }),
+
+  selectMepRun: (id) =>
+    set({
+      selectedMepRunId: id,
+      selectedMepId: null,
+      selectedWallId: null,
+      selectedOpeningId: null,
+      selectedFurnitureId: null,
+      selectedRoomId: null,
+      selectedPillarId: null,
+    }),
+
+  addMepItem: (item) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      const created: MepItem = { ...item, id: createWallId('mep') };
+      const prev = s.project.mepItems ?? [];
+      return {
+        ...hist,
+        showMepLayer: true,
+        selectedMepId: created.id,
+        selectedMepRunId: null,
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedFurnitureId: null,
+        selectedRoomId: null,
+        selectedPillarId: null,
+        project: applyFloorPatch(s.project, { mepItems: [...prev, created] }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  previewMoveMepItem: (id, x, y) =>
+    set((s) => {
+      if (!s.project) return s;
+      const prev = s.project.mepItems ?? [];
+      return {
+        project: applyFloorPatch(s.project, {
+          mepItems: prev.map((m) => (m.id === id ? { ...m, x, y } : m)),
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  updateMepItem: (id, patch) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      const prev = s.project.mepItems ?? [];
+      return {
+        ...hist,
+        project: applyFloorPatch(s.project, {
+          mepItems: prev.map((m) => (m.id === id ? { ...m, ...patch } : m)),
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  deleteMepItem: (id) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      const prev = s.project.mepItems ?? [];
+      return {
+        ...hist,
+        selectedMepId: s.selectedMepId === id ? null : s.selectedMepId,
+        project: applyFloorPatch(s.project, {
+          mepItems: prev.filter((m) => m.id !== id),
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  addMepRun: (run) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      const created: MepRun = { ...run, id: createWallId('meprun') };
+      const prev = s.project.mepRuns ?? [];
+      return {
+        ...hist,
+        showMepLayer: true,
+        selectedMepRunId: created.id,
+        selectedMepId: null,
+        project: applyFloorPatch(s.project, { mepRuns: [...prev, created] }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  deleteMepRun: (id) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      const prev = s.project.mepRuns ?? [];
+      return {
+        ...hist,
+        selectedMepRunId: s.selectedMepRunId === id ? null : s.selectedMepRunId,
+        project: applyFloorPatch(s.project, {
+          mepRuns: prev.filter((r) => r.id !== id),
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  applyGeneratedFloorPlan: (generated) =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      const nextConfig: ProjectConfig = {
+        ...s.project.config,
+        ...generated.config,
+      };
+      const rooms = detectRooms(generated.walls, []);
+      if (generated.roomHints && generated.roomHints.length > 0) {
+        const span = Math.max(nextConfig.breadthMm, nextConfig.lengthMm);
+        for (const r of rooms) {
+          let best: (typeof generated.roomHints)[number] | null = null;
+          let bestD = Infinity;
+          for (const h of generated.roomHints) {
+            const d = dist(r.center, { x: h.x, y: h.y });
+            if (d < bestD) {
+              bestD = d;
+              best = h;
+            }
+          }
+          if (best && bestD < span * 0.35) {
+            r.name = best.name;
+            r.type = best.type;
+            r.fill = getRoomFill(best.type);
+          }
+        }
+      }
+      return {
+        ...hist,
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedFurnitureId: null,
+        selectedRoomId: null,
+        selectedPillarId: null,
+        selectedMepId: null,
+        selectedMepRunId: null,
+        project: applyFloorPatch(
+          s.project,
+          {
+            walls: generated.walls,
+            openings: generated.openings,
+            rooms,
+            furniture: generated.furniture,
+            pillars: [],
+            mepItems: [],
+            mepRuns: [],
+          },
+          nextConfig
+        ),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  addTracedWalls: (candidates) => {
+    const s = get();
+    if (!s.project) return 0;
+    const valid = candidates.filter((c) => dist(c.start, c.end) >= 150);
+    if (valid.length === 0) return 0;
+    const hist = pushPast(s);
+    let walls = s.project.walls;
+    let added = 0;
+    for (const c of valid) {
+      const nextWalls = addWallWithMerge(walls, {
+        id: createWallId('traced'),
+        start: c.start,
+        end: c.end,
+        thicknessMm: c.thicknessMm ?? s.project.config.innerWallWidthMm,
+        heightMm: s.project.config.defaultWallHeightMm,
+        role: c.role ?? 'interior',
+        alignment: 'center',
+      });
+      if (nextWalls !== walls) added += 1;
+      walls = nextWalls;
+    }
+    const rooms = detectRooms(walls, s.project.rooms);
+    set({
+      ...hist,
+      project: applyFloorPatch(s.project, { walls, rooms }),
+      saveStatus: 'dirty',
+    });
+    return added;
+  },
+
+  undo: () =>
+    set((s) => {
+      if (!s.project || s.past.length === 0) return s;
+      const prev = s.past[s.past.length - 1];
+      const nextPast = s.past.slice(0, -1);
+      const nextFuture = [takeSnapshot(s.project), ...s.future.slice(0, 39)];
+      return {
+        past: nextPast,
+        future: nextFuture,
+        project: {
+          ...s.project,
+          ...prev,
+        },
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedFurnitureId: null,
+        selectedPillarId: null,
+        selectedMepId: null,
+        selectedMepRunId: null,
+        saveStatus: 'dirty',
+      };
+    }),
+
+  redo: () =>
+    set((s) => {
+      if (!s.project || s.future.length === 0) return s;
+      const next = s.future[0];
+      const nextFuture = s.future.slice(1);
+      const nextPast = [...s.past, takeSnapshot(s.project)];
+      return {
+        past: nextPast,
+        future: nextFuture,
+        project: {
+          ...s.project,
+          ...next,
+        },
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedFurnitureId: null,
+        selectedPillarId: null,
+        selectedMepId: null,
+        selectedMepRunId: null,
+        saveStatus: 'dirty',
+      };
+    }),
+}));
+
+export function projectPointOntoWall(
+  ptWorldMm: Point2D,
+  wall: WallSegment,
+  openingWidthMm: number
+): { offsetRatio: number; valid: boolean } {
+  const len = dist(wall.start, wall.end);
+  if (len < openingWidthMm + 80) {
+    return { offsetRatio: 0.5, valid: false };
+  }
+  const cp = closestPointOnSegment(ptWorldMm, wall.start, wall.end);
+  const halfRatio = (openingWidthMm / 2 + 40) / len;
+  const clamped = Math.max(halfRatio, Math.min(1 - halfRatio, cp.t));
+  return { offsetRatio: clamped, valid: true };
+}
