@@ -34,7 +34,7 @@ function findRotationForDirs(
   for (const target of preferredDirs) {
     for (const deg of candidates) {
       const sem = getFurnitureSemanticDirection(
-        { catalogId: item.catalogId, rotationDeg: deg },
+        { ...item, rotationDeg: deg },
         project
       );
       if (sem.dir === target) {

@@ -34,6 +34,10 @@ import {
   FURNITURE_CATALOG,
   OPENING_CATALOG,
 } from '../../core/furnitureCatalog.ts';
+import {
+  isKitchenCabinetItem,
+  isOpenKitchenSlabItem,
+} from '../../core/kitchenCabinets.ts';
 import { UNIT_SHORT, formatLength } from '../../core/units.ts';
 import {
   useStudioStore,
@@ -724,6 +728,13 @@ export const ToolRail: React.FC<ToolRailProps> = ({
                             ? `B ${formatLength(item.widthMm, unit)} × L ${formatLength(item.depthMm, unit)} × H ${formatLength(item.heightMm, unit)}`
                             : `${formatLength(item.widthMm, unit)} × ${formatLength(item.depthMm, unit)}`}
                         </div>
+                        {isKitchenCabinetItem(item) && (
+                          <div className="mt-0.5 text-[9.5px] font-semibold text-emerald-700">
+                            {isOpenKitchenSlabItem(item)
+                              ? 'Adjustable · Reversible · Bar Stools'
+                              : 'Adjustable · Reversible (L↔R / T↔B)'}
+                          </div>
+                        )}
                       </button>
                       <button
                         type="button"

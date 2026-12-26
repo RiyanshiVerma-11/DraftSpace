@@ -640,6 +640,19 @@ export function generateFloorPlanFromPrompt(
         90
       );
       if (counter && midHeight >= 2700) furniture.push(counter);
+      if (parsed.openKitchen && serviceW >= 2200 && midHeight >= 2800) {
+        const slabW = Math.min(1829, Math.max(1100, midHeight - 1300));
+        const openSlab = makeCatalogFurn(
+          'kitchen-open-slab',
+          serviceW - 420,
+          yRearSplit + slabW / 2 + 200,
+          270
+        );
+        if (openSlab) {
+          openSlab.widthMm = slabW;
+          furniture.push(openSlab);
+        }
+      }
       const dining = makeCatalogFurn(
         'dining-4',
         serviceW + (W - serviceW) * 0.52,
@@ -896,6 +909,19 @@ export function generateFloorPlanFromPrompt(
         );
         if (counter) furniture.push(counter);
         if (fridge && kSpan >= 3650) furniture.push(fridge);
+        if (parsed.openKitchen && serviceW >= 2300 && kSpan >= 2900) {
+          const slabW = Math.min(1829, Math.max(1100, kSpan - 1300));
+          const openSlab = makeCatalogFurn(
+            'kitchen-open-slab',
+            serviceW - 420,
+            yKitchenStart + slabW / 2 + 200,
+            270
+          );
+          if (openSlab) {
+            openSlab.widthMm = slabW;
+            furniture.push(openSlab);
+          }
+        }
       } else {
         const hob = makeCatalogFurn(
           'stove-hob',

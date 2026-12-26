@@ -4,6 +4,10 @@ import {
   buildCompoundStairAssembly,
   type ResolvedStairAssembly,
 } from '../core/stairs.ts';
+import {
+  buildKitchenCabinetSpec,
+  isKitchenCabinetItem,
+} from '../core/kitchenCabinets.ts';
 import type { FurnitureItem } from '../types/floorplan.ts';
 
 function box(
@@ -912,6 +916,551 @@ function buildPerson3D(
   return buildSingleHuman3D(w, h, d, pose, topMat, matPersonPants);
 }
 
+function buildKitchenCabinet3D(
+  item: FurnitureItem,
+  h: number,
+  customMeta: { id: string; swatchHex: string; roughness: number } | null,
+  customMat: THREE.MeshStandardMaterial | null
+): THREE.Group {
+  const g = new THREE.Group();
+  const spec = buildKitchenCabinetSpec(item);
+
+  const isStonePick =
+    customMeta?.id === 'marble' ||
+    customMeta?.id === 'charcoal' ||
+    customMeta?.id === 'matte-black';
+
+  const carcassMat =
+    customMat && !isStonePick
+      ? customMat
+      : customMeta?.id === 'charcoal' || customMeta?.id === 'matte-black'
+        ? customMat!
+        : matFabricWarm;
+
+  const doorMat =
+    customMat && customMeta?.id !== 'marble'
+      ? customMat
+      : new THREE.MeshStandardMaterial({ color: 0xe7dfd3, roughness: 0.65 });
+
+  const counterMat =
+    customMeta?.id === 'marble' || customMeta?.id === 'charcoal'
+      ? customMat!
+      : matStoneTop;
+
+  const toeKickMat = matDarkScreen;
+  const sinkBasinMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.32,
+    metalness: 0.65,
+  });
+
+  const kickH = Math.min(0.1, h * 0.12);
+  const topH = Math.min(0.045, h * 0.06);
+  const carcassH = Math.max(0.12, h - kickH - topH);
+  const overhangM = spec.overhangDepthMm * 0.001;
+
+  // 1. Base Carcass, Recessed Toe-Kick, Countertop Slab & Modular Doors per Arm
+  for (const arm of spec.arms) {
+    const ax = arm.cx * 0.001;
+    const az = arm.cy * 0.001;
+    const armW = arm.sizeX * 0.001;
+    const armD = arm.sizeY * 0.001;
+    const fx = arm.frontFaceDir.x;
+    const fz = arm.frontFaceDir.y;
+    const bx = arm.wallBackDir.x;
+    const bz = arm.wallBackDir.y;
+
+    const baseD = spec.isOpenSlab ? Math.max(0.22, armD - overhangM) : armD;
+    const baseAz = spec.isOpenSlab ? az - overhangM / 2 : az;
+
+    // Recessed toe-kick plinth along working front
+    const kickInset = 0.035;
+    g.add(
+      box(
+        Math.max(0.1, armW - Math.abs(fx) * kickInset),
+        kickH,
+        Math.max(0.1, baseD - Math.abs(fz) * kickInset),
+        toeKickMat,
+        ax + bx * (kickInset / 2),
+        kickH / 2,
+        baseAz + bz * (kickInset / 2)
+      )
+    );
+
+    // Cabinet carcass box (recessed on seating side for open slabs)
+    g.add(box(armW, carcassH, baseD, carcassMat, ax, kickH + carcassH / 2, baseAz));
+
+    // Finished wood/laminate modesty back panel on seating side under overhang
+    if (spec.isOpenSlab) {
+      g.add(
+        box(
+          armW * 0.96,
+          carcassH * 0.92,
+          0.016,
+          doorMat,
+          ax,
+          kickH + carcassH / 2,
+          baseAz + baseD / 2 + 0.008
+        )
+      );
+    }
+
+    // Countertop stone slab with subtle working-front overhang (full armD for open slab overhang)
+    const overhang = 0.016;
+    g.add(
+      box(
+        armW + Math.abs(fx) * overhang,
+        topH,
+        armD + (spec.isOpenSlab ? 0 : Math.abs(fz) * overhang),
+        counterMat,
+        ax + fx * (overhang / 2),
+        h - topH / 2,
+        az + (spec.isOpenSlab ? 0 : fz * (overhang / 2))
+      )
+    );
+
+    // Waterfall countertop side cheeks on Kitchen Island Slab
+    if (spec.kind === 'island') {
+      const cheekT = 0.034;
+      for (const side of [-1, 1]) {
+        g.add(
+          box(
+            cheekT,
+            h - topH,
+            armD,
+            counterMat,
+            side * (armW / 2 - cheekT / 2),
+            (h - topH) / 2,
+            az
+          )
+        );
+      }
+    }
+
+    // Modular shutter doors, top drawers & brushed steel bar handles along exposed front
+    const expStartM = arm.exposedStartOffset * 0.001;
+    const expEndM = arm.exposedEndOffset * 0.001;
+    const expLenM = expEndM - expStartM;
+    if (expLenM >= 0.24) {
+      const doorCount = Math.max(1, Math.round(expLenM / 0.52));
+      const modW = expLenM / doorCount;
+      const panelW = Math.max(0.12, modW - 0.016);
+      const drawerH = Math.min(0.14, carcassH * 0.22);
+      const lowerH = Math.max(0.08, carcassH - drawerH - 0.025);
+      const armRotY = -Math.atan2(bx, -bz);
+
+      for (let i = 0; i < doorCount; i++) {
+        const off = expStartM + modW * (i + 0.5);
+        const mx =
+          ax +
+          arm.alongDir.x * off +
+          fx * ((arm.counterDepth * 0.001) / 2 + 0.008);
+        const mz =
+          az +
+          arm.alongDir.y * off +
+          fz * ((arm.counterDepth * 0.001) / 2 + 0.008);
+
+        const dg = new THREE.Group();
+        dg.position.set(mx, 0, mz);
+        dg.rotation.y = armRotY;
+
+        if (carcassH >= 0.38) {
+          const drawerY = kickH + lowerH + 0.015 + drawerH / 2;
+          dg.add(box(panelW, drawerH, 0.016, doorMat, 0, drawerY, 0));
+          dg.add(
+            box(
+              Math.min(0.16, panelW * 0.36),
+              0.012,
+              0.018,
+              matMetal,
+              0,
+              drawerY,
+              0.012
+            )
+          );
+          const shutterY = kickH + 0.006 + lowerH / 2;
+          dg.add(box(panelW, lowerH, 0.016, doorMat, 0, shutterY, 0));
+          dg.add(
+            box(
+              0.012,
+              Math.min(0.18, lowerH * 0.34),
+              0.018,
+              matMetal,
+              panelW * 0.34,
+              shutterY + lowerH * 0.22,
+              0.012
+            )
+          );
+        } else {
+          dg.add(
+            box(
+              panelW,
+              carcassH * 0.86,
+              0.016,
+              doorMat,
+              0,
+              kickH + carcassH / 2,
+              0
+            )
+          );
+        }
+        g.add(dg);
+      }
+    }
+  }
+
+  // 2. Countertop Backsplash Upstands along Wall Back Edges
+  const splashH = 0.08;
+  const splashT = 0.022;
+  for (const edge of spec.backWallEdges) {
+    const ax = edge.a.x * 0.001;
+    const az = edge.a.y * 0.001;
+    const bx = edge.b.x * 0.001;
+    const bz = edge.b.y * 0.001;
+    const len = Math.hypot(bx - ax, bz - az);
+    if (len < 0.1) continue;
+    const mx = (ax + bx) / 2 + edge.inwardDir.x * (splashT / 2);
+    const mz = (az + bz) / 2 + edge.inwardDir.y * (splashT / 2);
+    const horiz = Math.abs(bx - ax) >= Math.abs(bz - az);
+    g.add(
+      box(
+        horiz ? len : splashT,
+        splashH,
+        horiz ? splashT : len,
+        counterMat,
+        mx,
+        h + splashH / 2,
+        mz
+      )
+    );
+  }
+
+  // 3. Detailed 3D Single or Double Sink + Drainboard + Swivel Gooseneck Faucet
+  if (spec.sink) {
+    const sk = spec.sink;
+    const sw = sk.widthMm * 0.001;
+    const sd = sk.depthMm * 0.001;
+    const sg = new THREE.Group();
+    sg.position.set(sk.cx * 0.001, h, sk.cy * 0.001);
+    sg.rotation.y = -(sk.rotDeg * Math.PI) / 180;
+
+    // Stainless sink deck rim
+    sg.add(box(sw, 0.012, sd, matMetal, 0, 0.006, 0));
+
+    const hasDrainboard =
+      sk.type === 'double' ? sk.widthMm >= 740 : sk.widthMm >= 490;
+    const dbRatio = hasDrainboard ? 0.28 : 0;
+    const bowlAreaW = sw * (1 - dbRatio);
+    const bowlCenterX = hasDrainboard
+      ? -sk.drainboardSide * (sw * dbRatio * 0.5)
+      : 0;
+    const padX = Math.max(0.02, sw * 0.045);
+    const padZ = Math.max(0.025, sd * 0.15);
+
+    if (sk.type === 'double') {
+      const gap = Math.max(0.022, bowlAreaW * 0.06);
+      const innerW = Math.max(0.12, bowlAreaW - padX * 2 - gap);
+      const b1W = innerW * 0.52;
+      const b2W = innerW * 0.48;
+      const bD = Math.max(0.1, sd - padZ * 2);
+      const leftEdge = bowlCenterX - bowlAreaW / 2 + padX;
+      const firstIsLarger = sk.drainboardSide > 0;
+      const wL = firstIsLarger ? b1W : b2W;
+      const wR = firstIsLarger ? b2W : b1W;
+      const xL = leftEdge + wL / 2;
+      const xR = leftEdge + wL + gap + wR / 2;
+
+      for (const [bx, bw] of [
+        [xL, wL],
+        [xR, wR],
+      ] as Array<[number, number]>) {
+        sg.add(box(bw, 0.008, bD, sinkBasinMat, bx, 0.011, 0.015));
+        const drain = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.024, 0.024, 0.006, 14),
+          matMetal
+        );
+        drain.position.set(bx, 0.016, 0.015);
+        sg.add(drain);
+      }
+    } else {
+      const bw = Math.max(0.12, bowlAreaW - padX * 2);
+      const bD = Math.max(0.1, sd - padZ * 2);
+      sg.add(box(bw, 0.008, bD, sinkBasinMat, bowlCenterX, 0.011, 0.015));
+      const drain = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.026, 0.026, 0.006, 14),
+        matMetal
+      );
+      drain.position.set(bowlCenterX, 0.016, 0.015);
+      sg.add(drain);
+    }
+
+    // Fluted drainboard ribs
+    if (hasDrainboard) {
+      const dbCenterX = sk.drainboardSide * (sw * (0.5 - dbRatio * 0.5));
+      const ribW = sw * dbRatio * 0.72;
+      for (let r = 0; r < 4; r++) {
+        const rz = -sd * 0.25 + (r * sd * 0.5) / 3;
+        sg.add(box(ribW, 0.004, 0.008, matStoneTop, dbCenterX, 0.014, rz));
+      }
+    }
+
+    // Swivel gooseneck chrome faucet anchored behind bowls
+    const tapZ = -sd * 0.36;
+    const stem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.016, 0.02, 0.22, 12),
+      matMetal
+    );
+    stem.position.set(bowlCenterX, 0.11, tapZ);
+    stem.castShadow = true;
+    sg.add(stem);
+
+    const spout = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.011, 0.011, 0.14, 10),
+      matMetal
+    );
+    spout.rotation.x = Math.PI / 2;
+    spout.position.set(bowlCenterX, 0.21, tapZ + 0.065);
+    spout.castShadow = true;
+    sg.add(spout);
+
+    const tip = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.012, 0.01, 0.04, 10),
+      matMetal
+    );
+    tip.position.set(bowlCenterX, 0.19, tapZ + 0.13);
+    sg.add(tip);
+
+    g.add(sg);
+  }
+
+  // 4. Optional Integrated 4-Burner Glass Cooktop / Hob
+  if (spec.hob) {
+    const hb = spec.hob;
+    const hw = hb.widthMm * 0.001;
+    const hd = hb.depthMm * 0.001;
+    const hg = new THREE.Group();
+    hg.position.set(hb.cx * 0.001, h, hb.cy * 0.001);
+    hg.rotation.y = -(hb.rotDeg * Math.PI) / 180;
+
+    hg.add(box(hw, 0.016, hd, matDarkScreen, 0, 0.008, 0));
+    const burnerCoords: Array<[number, number, number]> = [
+      [-hw * 0.24, -hd * 0.2, 0.068],
+      [hw * 0.24, -hd * 0.2, 0.078],
+      [-hw * 0.24, hd * 0.18, 0.082],
+      [hw * 0.24, hd * 0.18, 0.062],
+    ];
+    for (const [bx, bz, r] of burnerCoords) {
+      const burner = new THREE.Mesh(
+        new THREE.CylinderGeometry(r, r * 1.1, 0.012, 16),
+        matMetal
+      );
+      burner.position.set(bx, 0.02, bz);
+      hg.add(burner);
+    }
+    // Front rotary control knobs
+    for (let k = 0; k < 4; k++) {
+      const kx = -hw * 0.3 + (k * hw * 0.6) / 3;
+      const knob = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.015, 0.015, 0.014, 10),
+        matMetal
+      );
+      knob.position.set(kx, 0.022, hd * 0.42);
+      hg.add(knob);
+    }
+    g.add(hg);
+  }
+
+  // 5. Optional Overhead Wall Cabinets + Chimney Hood above Hob
+  if (spec.upperCabinets) {
+    const upY0 = Math.max(h + 0.52, 1.42);
+    const upH = 0.68;
+    const upY = upY0 + upH / 2;
+    const upD = Math.min(0.35, spec.counterDepthMm * 0.001 * 0.56);
+
+    const addUpperSegment = (
+      arm: (typeof spec.arms)[number],
+      segStartOff: number,
+      segEndOff: number
+    ) => {
+      const segLen = segEndOff - segStartOff;
+      if (segLen < 0.18) return;
+      const midOff = (segStartOff + segEndOff) / 2;
+      const cxM =
+        arm.cx * 0.001 +
+        arm.alongDir.x * midOff +
+        arm.wallBackDir.x * ((arm.counterDepth * 0.001 - upD) / 2);
+      const czM =
+        arm.cy * 0.001 +
+        arm.alongDir.y * midOff +
+        arm.wallBackDir.y * ((arm.counterDepth * 0.001 - upD) / 2);
+
+      const bx = arm.wallBackDir.x;
+      const bz = arm.wallBackDir.y;
+      const ug = new THREE.Group();
+      ug.position.set(cxM, upY, czM);
+      ug.rotation.y = -Math.atan2(bx, -bz);
+
+      ug.add(box(segLen, upH, upD, doorMat, 0, 0, 0));
+      const uDoors = Math.max(1, Math.round(segLen / 0.52));
+      const uModW = segLen / uDoors;
+      for (let i = 0; i < uDoors; i++) {
+        const dx = -segLen / 2 + uModW * (i + 0.5);
+        ug.add(box(uModW - 0.015, upH - 0.02, 0.014, doorMat, dx, 0, upD / 2 + 0.007));
+        ug.add(
+          box(
+            0.012,
+            Math.min(0.18, upH * 0.3),
+            0.014,
+            matMetal,
+            dx + (uModW - 0.015) * 0.35,
+            -upH * 0.25,
+            upD / 2 + 0.018
+          )
+        );
+      }
+      g.add(ug);
+    };
+
+    for (const arm of spec.arms) {
+      const halfRun = (arm.runLen * 0.001) / 2;
+      // Trim corner junction on wings by upD so upper wall cabinets meet without intersecting
+      const segMin = -halfRun;
+      const segMax = arm.id === 'main' ? halfRun : halfRun - upD;
+
+      if (spec.hob && spec.hob.armId === arm.id) {
+        const hb = spec.hob;
+        const hobAlong =
+          (hb.cx * 0.001 - arm.cx * 0.001) * arm.alongDir.x +
+          (hb.cy * 0.001 - arm.cy * 0.001) * arm.alongDir.y;
+        const gapHalf = (hb.widthMm * 0.001 + 0.1) / 2;
+        addUpperSegment(arm, segMin, Math.min(segMax, hobAlong - gapHalf));
+        addUpperSegment(arm, Math.max(segMin, hobAlong + gapHalf), segMax);
+      } else {
+        addUpperSegment(arm, segMin, segMax);
+      }
+    }
+
+    if (spec.hob) {
+      const hb = spec.hob;
+      const hw = hb.widthMm * 0.001;
+      const hood = new THREE.Group();
+      hood.position.set(hb.cx * 0.001, upY0, hb.cy * 0.001);
+      hood.rotation.y = -(hb.rotDeg * Math.PI) / 180;
+      hood.add(box(hw + 0.08, 0.08, 0.44, matMetal, 0, 0.04, 0));
+      hood.add(box(0.24, upH - 0.08, 0.22, matMetal, 0, 0.08 + (upH - 0.08) / 2, -0.08));
+      g.add(hood);
+    }
+  }
+
+  // 5b. Two-Tier Raised Serving Ledge & Bar Stools for Open Kitchen Slabs / Islands
+  if (spec.isOpenSlab) {
+    const slabW = spec.widthMm * 0.001;
+    const slabD = spec.depthMm * 0.001;
+
+    if (spec.raisedLedge) {
+      const riserH = 0.14;
+      const barD = Math.min(0.32, Math.max(0.22, overhangM + 0.08));
+      const barZ = slabD / 2 - barD / 2 + 0.02;
+      const riserZ = slabD / 2 - Math.max(0.08, overhangM * 0.65);
+
+      g.add(
+        box(
+          slabW * 0.94,
+          riserH,
+          0.028,
+          doorMat,
+          0,
+          h + riserH / 2,
+          riserZ
+        )
+      );
+
+      const postCount = Math.max(2, Math.min(4, Math.round(slabW / 0.85) + 1));
+      for (let i = 0; i < postCount; i++) {
+        const px =
+          postCount === 1
+            ? 0
+            : -slabW * 0.42 + (slabW * 0.84 * i) / (postCount - 1);
+        const post = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.016, 0.016, riserH + 0.01, 10),
+          matMetal
+        );
+        post.position.set(px, h + riserH / 2, barZ - barD * 0.25);
+        g.add(post);
+      }
+
+      g.add(
+        box(
+          slabW + 0.02,
+          0.036,
+          barD,
+          counterMat,
+          0,
+          h + riserH + 0.018,
+          barZ
+        )
+      );
+    }
+
+    if (spec.stools.length > 0) {
+      const stoolTopY = spec.raisedLedge
+        ? Math.min(h + 0.14 - 0.25, 0.78)
+        : Math.max(0.45, h - 0.26);
+      for (const stool of spec.stools) {
+        const sx = stool.cx * 0.001;
+        const sz = stool.cy * 0.001;
+        const sr = stool.radiusMm * 0.001;
+
+        const baseDisc = new THREE.Mesh(
+          new THREE.CylinderGeometry(sr * 0.92, sr * 0.98, 0.014, 16),
+          matMetal
+        );
+        baseDisc.position.set(sx, 0.007, sz);
+        baseDisc.receiveShadow = true;
+        g.add(baseDisc);
+
+        const col = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.022, 0.026, stoolTopY - 0.04, 12),
+          matMetal
+        );
+        col.position.set(sx, 0.014 + (stoolTopY - 0.04) / 2, sz);
+        col.castShadow = true;
+        g.add(col);
+
+        const footRing = new THREE.Mesh(
+          new THREE.CylinderGeometry(sr * 0.72, sr * 0.72, 0.012, 16),
+          matMetal
+        );
+        footRing.position.set(sx, Math.min(0.25, stoolTopY * 0.36), sz);
+        g.add(footRing);
+
+        const seat = new THREE.Mesh(
+          new THREE.CylinderGeometry(sr, sr * 0.94, 0.055, 18),
+          matFabricSlate
+        );
+        seat.position.set(sx, stoolTopY - 0.027, sz);
+        seat.castShadow = true;
+        g.add(seat);
+
+        // Low back lip on seating outer edge (+Z)
+        g.add(
+          box(
+            sr * 1.25,
+            0.09,
+            0.032,
+            matWoodDark,
+            sx,
+            stoolTopY + 0.04,
+            sz + sr * 0.78
+          )
+        );
+      }
+    }
+  }
+
+  return g;
+}
+
 /**
  * Builds a detailed procedural multi-part 3D furniture group sized exactly to item dims (in meters).
  */
@@ -936,9 +1485,12 @@ export function buildFurnitureMesh3D(item: FurnitureItem): THREE.Group {
   const primaryWood = customMat ?? matWoodOak;
   const primaryFabric = customMat ?? matFabricSlate;
   const primaryDuvet = customMat ?? matDuvet;
-  const primaryCounter = customMat ?? matStoneTop;
 
   const id = item.catalogId;
+
+  if (isKitchenCabinetItem(item)) {
+    return buildKitchenCabinet3D(item, h, customMeta ?? null, customMat);
+  }
 
   if (id === 'sofa-3seat' || id === 'armchair' || id === 'sofa-l') {
     const legH = 0.08;
@@ -1056,14 +1608,6 @@ export function buildFurnitureMesh3D(item: FurnitureItem): THREE.Group {
       g.add(box(0.38, 0.05, 0.38, matFabricWarm, cx, 0.44, d / 2 + 0.22));
       g.add(box(0.38, 0.4, 0.04, matWoodDark, cx, 0.65, d / 2 + 0.39));
     }
-    return g;
-  }
-
-  if (id === 'kitchen-counter') {
-    g.add(box(w, h - 0.04, d, customMat ?? matFabricWarm, 0, (h - 0.04) / 2, 0));
-    g.add(box(w + 0.02, 0.04, d + 0.02, primaryCounter, 0, h - 0.02, 0));
-    g.add(box(0.55, 0.02, 0.42, matMetal, -w * 0.22, h + 0.005, 0));
-    g.add(box(0.04, 0.22, 0.04, matMetal, -w * 0.22, h + 0.11, -d * 0.3));
     return g;
   }
 

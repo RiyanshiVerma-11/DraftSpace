@@ -12,6 +12,10 @@ import type {
   FurnitureItem,
   Point2D,
 } from '../types/floorplan.ts';
+import {
+  distPointToKitchenCabinet,
+  isKitchenCabinetItem,
+} from './kitchenCabinets.ts';
 
 export type CriticSeverity = 'critical' | 'warning' | 'tip';
 
@@ -57,6 +61,9 @@ function getFurnitureCorners(item: FurnitureItem): Point2D[] {
 }
 
 function distPointToFurniture(pt: Point2D, item: FurnitureItem): number {
+  if (isKitchenCabinetItem(item)) {
+    return distPointToKitchenCabinet(pt, item);
+  }
   const rad = (-item.rotationDeg * Math.PI) / 180;
   const dx = pt.x - item.x;
   const dy = pt.y - item.y;

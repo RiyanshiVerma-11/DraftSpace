@@ -3,6 +3,11 @@ import { renderFloorPlan2D } from '../canvas/renderer2d.ts';
 import { getMiteredWallPolygons } from './geometry.ts';
 import { computePlotMetrics } from './plotGenerator.ts';
 import { resolveFloorStairAssemblies } from './stairs.ts';
+import {
+  buildKitchenCabinetSpec,
+  getKitchenCabinetWorldArms,
+  isKitchenCabinetItem,
+} from './kitchenCabinets.ts';
 import { formatArea, formatLength } from './units.ts';
 import type { FloorPlanProject } from '../types/floorplan.ts';
 
@@ -138,12 +143,18 @@ export function buildFloorPlanSvg(project: FloorPlanProject): string {
   const furnEls = [
     ...furniture
       .filter((f) => !stairIds.has(f.id))
-      .map(
-        (f) =>
-          `<g transform="translate(${f.x}, ${f.y}) rotate(${f.rotationDeg})">
+      .map((f) => {
+        if (isKitchenCabinetItem(f)) {
+          const spec = buildKitchenCabinetSpec(f);
+          const pts = spec.outlineLocal.map((p) => `${p.x},${p.y}`).join(' ');
+          return `<g transform="translate(${f.x}, ${f.y}) rotate(${f.rotationDeg})">
+          <polygon points="${pts}" fill="#f1f5f9" stroke="#64748b" stroke-width="25" />
+        </g>`;
+        }
+        return `<g transform="translate(${f.x}, ${f.y}) rotate(${f.rotationDeg})">
           <rect x="${-f.widthMm / 2}" y="${-f.depthMm / 2}" width="${f.widthMm}" height="${f.depthMm}" fill="#f1f5f9" stroke="#64748b" stroke-width="25" />
-        </g>`
-      ),
+        </g>`;
+      }),
     ...stairAsms.flatMap((asm) => [
       ...asm.landings.map(
         (l) =>
@@ -357,6 +368,20 @@ export function buildObj3DMeshString(project: FloorPlanProject): string {
       resolveFloorStairAssemblies(fl.furniture);
     for (const item of fl.furniture) {
       if (objStairIds.has(item.id)) continue;
+      if (isKitchenCabinetItem(item)) {
+        for (const arm of getKitchenCabinetWorldArms(item)) {
+          const rot = Math.abs(arm.rotationDeg % 180) === 90;
+          pushBox(
+            arm.cx * 0.001,
+            baseYM,
+            arm.cy * 0.001,
+            (rot ? arm.sizeY : arm.sizeX) * 0.001,
+            item.heightMm * 0.001,
+            (rot ? arm.sizeX : arm.sizeY) * 0.001
+          );
+        }
+        continue;
+      }
       pushBox(
         item.x * 0.001,
         baseYM,

@@ -4,6 +4,10 @@ import {
   lerp,
   pointInPolygon,
 } from './geometry.ts';
+import {
+  buildKitchenCabinetSpec,
+  isKitchenCabinetItem,
+} from './kitchenCabinets.ts';
 import type {
   FacingDirection,
   FloorPlanProject,
@@ -242,7 +246,21 @@ function getRoomWallSide(
  * 2D canvas drawing orientation (`rotationDeg = 0` conventions in renderer2d.ts).
  */
 export function getFurnitureSemanticDirection(
-  item: Pick<FurnitureItem, 'catalogId' | 'rotationDeg'>,
+  item: Pick<FurnitureItem, 'catalogId' | 'rotationDeg'> &
+    Partial<
+      Pick<
+        FurnitureItem,
+        | 'widthMm'
+        | 'depthMm'
+        | 'heightMm'
+        | 'cabinetMirror'
+        | 'cabinetCounterDepthMm'
+        | 'cabinetWingLengthMm'
+        | 'cabinetSinkType'
+        | 'cabinetSinkSide'
+        | 'cabinetShowHob'
+      >
+    >,
   project: Pick<FloorPlanProject, 'config'>
 ): {
   kind: 'bed' | 'toilet' | 'wardrobe' | 'puja' | 'stove' | 'stairs' | 'other';
@@ -251,6 +269,29 @@ export function getFurnitureSemanticDirection(
   roleLabelHinglish: string;
 } {
   const id = item.catalogId;
+  if (isKitchenCabinetItem(item)) {
+    const spec = buildKitchenCabinetSpec({
+      catalogId: item.catalogId,
+      widthMm: item.widthMm ?? 2438,
+      depthMm: item.depthMm ?? 1829,
+      heightMm: item.heightMm ?? 860,
+      cabinetMirror: item.cabinetMirror,
+      cabinetCounterDepthMm: item.cabinetCounterDepthMm,
+      cabinetWingLengthMm: item.cabinetWingLengthMm,
+      cabinetSinkType: item.cabinetSinkType,
+      cabinetSinkSide: item.cabinetSinkSide,
+      cabinetShowHob: item.cabinetShowHob,
+    });
+    if (spec.hob) {
+      const cookVec = rotateVecDeg(spec.hob.cookFaceDirLocal, item.rotationDeg);
+      return {
+        kind: 'stove',
+        dir: vectorToCardinal(cookVec, project),
+        roleLabelEn: 'Cooking faces',
+        roleLabelHinglish: 'Khana banate waqt chehra',
+      };
+    }
+  }
   // Local (0, -1) = top edge (-d/2); (0, +1) = bottom edge (+d/2)
   if (id.startsWith('bed')) {
     const headVec = rotateVecDeg({ x: 0, y: -1 }, item.rotationDeg);
@@ -325,7 +366,8 @@ export function getFurnitureSemanticDirection(
  * Used both for room reports and live placement/rotation hints on the 2D canvas.
  */
 export function evaluateFurnitureVastu(
-  item: Pick<FurnitureItem, 'catalogId' | 'x' | 'y' | 'rotationDeg' | 'name'>,
+  item: Pick<FurnitureItem, 'catalogId' | 'x' | 'y' | 'rotationDeg' | 'name'> &
+    Partial<FurnitureItem>,
   project: Pick<FloorPlanProject, 'config'>,
   room?: RoomZone | null
 ): VastuCheckItem | null {
@@ -503,7 +545,8 @@ export function evaluateFurnitureVastu(
  * Compact live pill hint while dragging or placing key Vastu-sensitive items on the 2D canvas.
  */
 export function getLivePlacementVastuHint(
-  item: Pick<FurnitureItem, 'catalogId' | 'x' | 'y' | 'rotationDeg' | 'name'>,
+  item: Pick<FurnitureItem, 'catalogId' | 'x' | 'y' | 'rotationDeg' | 'name'> &
+    Partial<FurnitureItem>,
   project: Pick<FloorPlanProject, 'config'>
 ): LiveVastuHint | null {
   const check = evaluateFurnitureVastu(item, project, null);

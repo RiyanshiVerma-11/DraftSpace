@@ -236,6 +236,15 @@ export interface FurnitureItem {
   stairTurn?: 'left' | 'right';
   stairFlightWidthMm?: number;
   stairReverse?: boolean;
+  cabinetMirror?: boolean;
+  cabinetCounterDepthMm?: number;
+  cabinetWingLengthMm?: number;
+  cabinetSinkType?: 'none' | 'single' | 'double';
+  cabinetSinkSide?: 'left' | 'center' | 'right';
+  cabinetShowHob?: boolean;
+  cabinetUpperCabinets?: boolean;
+  cabinetStoolCount?: number;
+  cabinetRaisedLedge?: boolean;
 }
 
 export interface FloorPlanProject {

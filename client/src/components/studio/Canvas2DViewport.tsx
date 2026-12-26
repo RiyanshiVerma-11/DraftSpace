@@ -21,6 +21,7 @@ import { auditNbcIndiaCompliance } from '../../core/nbcCompliance.ts';
 import { analyzeBuildingPhysics } from '../../core/buildingPhysics.ts';
 import { VastuInfoPanel } from './VastuInfoPanel.tsx';
 import {
+  drawKitchenCabinet2D,
   drawStairAssembly2D,
   getRoomSwapHandleBoxPx,
   renderFloorPlan2D,
@@ -59,6 +60,15 @@ import {
   isStairItem,
   snapStaircaseDuringDrag,
 } from '../../core/stairs.ts';
+import {
+  flipKitchenCabinetH,
+  flipKitchenCabinetV,
+  getDefaultRaisedLedge,
+  getDefaultSinkType,
+  getDefaultStoolCount,
+  isKitchenCabinetItem,
+  isOpenKitchenSlabItem,
+} from '../../core/kitchenCabinets.ts';
 import { formatLength, fromMm, roundForUnit, toMm } from '../../core/units.ts';
 import { findSnapPoint, type SnapResult } from '../../core/wallOps.ts';
 import { projectPointOntoWall, useStudioStore } from '../../store/studioStore.ts';
@@ -1056,6 +1066,25 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
               camera,
               false,
               null,
+              true
+            );
+          } else if (isKitchenCabinetItem(cat)) {
+            drawKitchenCabinet2D(
+              ctx,
+              {
+                id: 'ghost-cabinet',
+                catalogId: cat.catalogId,
+                name: cat.name,
+                category: cat.category,
+                x: pointerWorld.x,
+                y: pointerWorld.y,
+                widthMm: cat.widthMm,
+                depthMm: cat.depthMm,
+                heightMm: cat.heightMm,
+                rotationDeg: furnGhostRot,
+              },
+              camera,
+              false,
               true
             );
           } else {
@@ -2824,6 +2853,122 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
           </>
         );
       })()}
+
+      {/* Quick Floating Kitchen Cabinet Reverse & Sink Bar */}
+      {activeTool === 'select' &&
+        !roomSwapDrag &&
+        !swapPickSourceRoomId &&
+        !openingDragState &&
+        selectedFurnitureId &&
+        (() => {
+          const item = project.furniture.find(
+            (f) => f.id === selectedFurnitureId
+          );
+          if (!item || !isKitchenCabinetItem(item)) return null;
+          const isOpenSlab = isOpenKitchenSlabItem(item);
+          const curSink =
+            item.cabinetSinkType ?? getDefaultSinkType(item.catalogId);
+          const curStools =
+            item.cabinetStoolCount ??
+            getDefaultStoolCount(item.catalogId, item.widthMm);
+          const curLedge =
+            item.cabinetRaisedLedge ?? getDefaultRaisedLedge(item.catalogId);
+          return (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="absolute bottom-14 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-emerald-200 bg-white/95 px-3 py-1 text-[11px] shadow-md backdrop-blur"
+            >
+              <span className="font-semibold text-slate-800">{item.name}</span>
+              <span className="mx-0.5 text-slate-300">|</span>
+              <button
+                type="button"
+                onClick={() =>
+                  updateFurniture(item.id, flipKitchenCabinetH(item))
+                }
+                title="Reverse Left ↔ Right (Seedha ↔ Ulta)"
+                className="flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold text-emerald-700 hover:bg-emerald-50"
+              >
+                <FlipHorizontal2 className="h-3 w-3" />
+                <span>Reverse L↔R</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateFurniture(item.id, flipKitchenCabinetV(item))
+                }
+                title={
+                  isOpenSlab
+                    ? 'Flip Seating / Bar Stools Side'
+                    : 'Flip Top ↔ Bottom'
+                }
+                className="flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                <FlipVertical2 className="h-3 w-3 text-emerald-600" />
+                <span>{isOpenSlab ? 'Flip Stools' : 'Flip T↔B'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateFurniture(item.id, {
+                    rotationDeg: (item.rotationDeg + 90) % 360,
+                  })
+                }
+                title="Rotate +90° (R)"
+                className="flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                <RotateCw className="h-3 w-3 text-blue-600" />
+                <span>+90°</span>
+              </button>
+              {isOpenSlab ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cycle = [0, 2, 3, 4];
+                      const next =
+                        cycle[(cycle.indexOf(curStools) + 1) % cycle.length];
+                      updateFurniture(item.id, { cabinetStoolCount: next });
+                    }}
+                    title="Cycle Bar Stools (0 / 2 / 3 / 4)"
+                    className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700 hover:bg-emerald-100 hover:text-emerald-800"
+                  >
+                    {curStools === 0 ? 'No Stools' : `${curStools} Stools`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateFurniture(item.id, {
+                        cabinetRaisedLedge: !curLedge,
+                      })
+                    }
+                    title="Toggle 2-Tier Raised Serving Ledge"
+                    className={`rounded-full px-2 py-0.5 font-semibold ${
+                      curLedge
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {curLedge ? '2-Tier Ledge' : 'Flat Slab'}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateFurniture(item.id, {
+                      cabinetSinkType:
+                        curSink === 'double' ? 'single' : 'double',
+                    })
+                  }
+                  title="Toggle Single / Double Sink"
+                  className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700 hover:bg-emerald-100 hover:text-emerald-800"
+                >
+                  {curSink === 'double' ? 'Double Sink' : 'Single Sink'}
+                </button>
+              )}
+            </div>
+          );
+        })()}
 
       {/* Clickable Live Vastu Micro-Hint Pill + Explanation Card */}
       {(() => {

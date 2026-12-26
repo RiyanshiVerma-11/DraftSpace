@@ -19,6 +19,10 @@ import {
   sub,
 } from '../core/geometry.ts';
 import { hitTestStairItem, isStairItem } from '../core/stairs.ts';
+import {
+  hitTestKitchenCabinetItem,
+  isKitchenCabinetItem,
+} from '../core/kitchenCabinets.ts';
 
 export type HitTarget =
   | { kind: 'wall-endpoint'; wallId: string; end: 'start' | 'end' }
@@ -192,6 +196,9 @@ function hitTestOpeningItem(
 function hitTestFurnitureItem(pt: Point2D, item: FurnitureItem): boolean {
   if (isStairItem(item)) {
     return hitTestStairItem(pt, item);
+  }
+  if (isKitchenCabinetItem(item)) {
+    return hitTestKitchenCabinetItem(pt, item);
   }
   const rad = (-item.rotationDeg * Math.PI) / 180;
   const dx = pt.x - item.x;

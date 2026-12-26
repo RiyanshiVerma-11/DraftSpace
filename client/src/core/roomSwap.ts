@@ -19,6 +19,7 @@ import {
   wallToPolygon,
 } from './geometry.ts';
 import { isStairItem } from './stairs.ts';
+import { isKitchenCabinetItem } from './kitchenCabinets.ts';
 
 export interface RoomInnerBounds {
   minX: number;
@@ -54,6 +55,11 @@ export type RoomContentTransformMode = 'rotate90' | 'flipH' | 'flipV';
 
 const FLEXIBLE_FURNITURE_IDS = new Set([
   'kitchen-counter',
+  'kitchen-cabinet-l',
+  'kitchen-cabinet-u',
+  'kitchen-double-sink',
+  'kitchen-open-slab',
+  'kitchen-island',
   'wardrobe',
   'tv-console',
   'dining-6',
@@ -678,6 +684,9 @@ function mapFurnitureBatch(
         widthMm: fittedDims.widthMm,
         depthMm: fittedDims.depthMm,
         rotationDeg: newRot,
+        ...(flip && isKitchenCabinetItem(item)
+          ? { cabinetMirror: !item.cabinetMirror }
+          : {}),
       };
     });
 

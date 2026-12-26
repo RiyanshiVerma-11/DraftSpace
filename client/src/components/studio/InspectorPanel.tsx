@@ -33,6 +33,19 @@ import {
   isStairItem,
 } from '../../core/stairs.ts';
 import {
+  buildKitchenCabinetSpec,
+  clampCabinetCounterDepth,
+  clampCabinetWingLength,
+  flipKitchenCabinetH,
+  flipKitchenCabinetV,
+  getDefaultRaisedLedge,
+  getDefaultStoolCount,
+  getMinDimensionsForCabinet,
+  isKitchenCabinetItem,
+  type KitchenSinkSide,
+  type KitchenSinkType,
+} from '../../core/kitchenCabinets.ts';
+import {
   UNIT_SHORT,
   formatArea,
   formatLength,
@@ -553,6 +566,10 @@ export const InspectorPanel: React.FC<{
             const isStair = isStairItem(selectedFurniture);
             const isPuja = selectedFurniture.catalogId.startsWith('puja-temple');
             const isPerson = selectedFurniture.catalogId.startsWith('person-');
+            const isKitchenCab = isKitchenCabinetItem(selectedFurniture);
+            const cabMin = isKitchenCab
+              ? getMinDimensionsForCabinet(selectedFurniture.catalogId)
+              : null;
             return (
               <>
                 <div
@@ -574,8 +591,8 @@ export const InspectorPanel: React.FC<{
                       }
                       valueMm={selectedFurniture.widthMm}
                       unit={unit}
-                      minMm={150}
-                      maxMm={6000}
+                      minMm={cabMin ? cabMin.minWidthMm : 150}
+                      maxMm={8000}
                       onChangeMm={(mm) =>
                         updateFurniture(selectedFurniture.id, { widthMm: mm })
                       }
@@ -598,8 +615,8 @@ export const InspectorPanel: React.FC<{
                       }
                       valueMm={selectedFurniture.depthMm}
                       unit={unit}
-                      minMm={150}
-                      maxMm={6000}
+                      minMm={cabMin ? cabMin.minDepthMm : 150}
+                      maxMm={8000}
                       onChangeMm={(mm) =>
                         updateFurniture(selectedFurniture.id, { depthMm: mm })
                       }
@@ -621,8 +638,8 @@ export const InspectorPanel: React.FC<{
                         }
                         valueMm={selectedFurniture.heightMm}
                         unit={unit}
-                        minMm={200}
-                        maxMm={6000}
+                        minMm={isKitchenCab ? 450 : 200}
+                        maxMm={isKitchenCab ? 2400 : 6000}
                         onChangeMm={(mm) =>
                           updateFurniture(selectedFurniture.id, { heightMm: mm })
                         }
@@ -686,6 +703,356 @@ export const InspectorPanel: React.FC<{
               className="w-full accent-blue-600"
             />
           </div>
+
+          {/* KITCHEN CABINET ADJUSTMENT & REVERSAL CONTROLS */}
+          {isKitchenCabinetItem(selectedFurniture) && (() => {
+            const spec = buildKitchenCabinetSpec(selectedFurniture);
+            const isLOrU = spec.kind === 'l-shape' || spec.kind === 'u-shape';
+            const isU = spec.kind === 'u-shape';
+            const effectiveStraightSide: KitchenSinkSide =
+              spec.mirrored && spec.sinkSide !== 'center'
+                ? spec.sinkSide === 'left'
+                  ? 'right'
+                  : 'left'
+                : spec.sinkSide;
+
+            return (
+              <div className="space-y-2.5 rounded-lg border border-emerald-200/80 bg-emerald-50/40 p-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-800">
+                    Cabinet Layout &amp; Reversal
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      spec.mirrored
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-emerald-100 text-emerald-800'
+                    }`}
+                  >
+                    {spec.mirrored ? 'Reversed (Ulta)' : 'Standard (Seedha)'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateFurniture(
+                        selectedFurniture.id,
+                        flipKitchenCabinetH(selectedFurniture)
+                      )
+                    }
+                    className="flex items-center justify-center gap-1 rounded border border-slate-200 bg-white py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <FlipHorizontal2 className="h-3.5 w-3.5 text-emerald-600" />
+                    <span>Reverse (L↔R)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateFurniture(
+                        selectedFurniture.id,
+                        flipKitchenCabinetV(selectedFurniture)
+                      )
+                    }
+                    className="flex items-center justify-center gap-1 rounded border border-slate-200 bg-white py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <FlipVertical2 className="h-3.5 w-3.5 text-emerald-600" />
+                    <span>Flip (T↔B)</span>
+                  </button>
+                </div>
+
+                {isLOrU && (
+                  <div>
+                    <label className="mb-0.5 block text-[11px] font-semibold text-slate-700">
+                      Counter Slab Depth ({unitShort})
+                    </label>
+                    <UnitNumberInput
+                      aria-label="Counter Slab Depth"
+                      valueMm={clampCabinetCounterDepth(selectedFurniture)}
+                      unit={unit}
+                      minMm={350}
+                      maxMm={1200}
+                      onChangeMm={(mm) =>
+                        updateFurniture(selectedFurniture.id, {
+                          cabinetCounterDepthMm: mm,
+                        })
+                      }
+                      className="font-mono-tabular w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                    />
+                  </div>
+                )}
+
+                {isU && (
+                  <div>
+                    <div className="mb-0.5 flex items-center justify-between">
+                      <label className="text-[11px] font-semibold text-slate-700">
+                        Side Wing Length ({unitShort})
+                      </label>
+                      {spec.wing2LengthMm < spec.depthMm - 5 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateFurniture(selectedFurniture.id, {
+                              cabinetWingLengthMm: selectedFurniture.depthMm,
+                            })
+                          }
+                          className="text-[10px] font-semibold text-emerald-700 hover:underline"
+                        >
+                          Equal Wings
+                        </button>
+                      )}
+                    </div>
+                    <UnitNumberInput
+                      aria-label="Side Wing Length"
+                      valueMm={clampCabinetWingLength(
+                        selectedFurniture,
+                        spec.counterDepthMm
+                      )}
+                      unit={unit}
+                      minMm={Math.min(
+                        selectedFurniture.depthMm,
+                        spec.counterDepthMm + 120
+                      )}
+                      maxMm={selectedFurniture.depthMm}
+                      onChangeMm={(mm) =>
+                        updateFurniture(selectedFurniture.id, {
+                          cabinetWingLengthMm: mm,
+                        })
+                      }
+                      className="font-mono-tabular w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                    />
+                  </div>
+                )}
+
+                {spec.isOpenSlab && (
+                  <>
+                    <div>
+                      <div className="mb-1 flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-slate-700">
+                          Bar Stools ({spec.stoolCount})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateFurniture(selectedFurniture.id, {
+                              cabinetStoolCount: getDefaultStoolCount(
+                                selectedFurniture.catalogId,
+                                selectedFurniture.widthMm
+                              ),
+                            })
+                          }
+                          className="text-[10px] font-semibold text-emerald-700 hover:underline"
+                        >
+                          Auto
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1">
+                        {[0, 2, 3, 4, 5].map((cnt) => (
+                          <button
+                            key={cnt}
+                            type="button"
+                            onClick={() =>
+                              updateFurniture(selectedFurniture.id, {
+                                cabinetStoolCount: cnt,
+                              })
+                            }
+                            className={`rounded border py-1 text-[11px] font-semibold ${
+                              spec.stoolCount === cnt
+                                ? 'border-emerald-600 bg-emerald-600 text-white'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            {cnt === 0 ? 'None' : cnt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <label className="flex cursor-pointer items-center justify-between rounded border border-slate-200 bg-white px-2.5 py-1.5">
+                      <span className="text-[11px] font-semibold text-slate-700">
+                        Raised Serving Ledge (2-Tier)
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={spec.raisedLedge}
+                        onChange={() =>
+                          updateFurniture(selectedFurniture.id, {
+                            cabinetRaisedLedge: !(
+                              selectedFurniture.cabinetRaisedLedge ??
+                              getDefaultRaisedLedge(selectedFurniture.catalogId)
+                            ),
+                          })
+                        }
+                        className="rounded border-slate-300 text-emerald-600"
+                      />
+                    </label>
+                  </>
+                )}
+
+                <div>
+                  <span className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Sink Type
+                  </span>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        ['none', 'None'],
+                        ['single', 'Single'],
+                        ['double', 'Double'],
+                      ] as Array<[KitchenSinkType, string]>
+                    ).map(([t, label]) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() =>
+                          updateFurniture(selectedFurniture.id, {
+                            cabinetSinkType: t,
+                          })
+                        }
+                        className={`rounded border py-1 text-[11px] font-semibold ${
+                          spec.sinkType === t
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {spec.sinkType !== 'none' && (
+                  <div>
+                    <span className="mb-1 block text-[11px] font-semibold text-slate-700">
+                      Sink Position
+                    </span>
+                    {spec.kind === 'l-shape' ? (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            ['left', 'Main Run'],
+                            ['right', 'Side Wing'],
+                          ] as Array<[KitchenSinkSide, string]>
+                        ).map(([side, label]) => (
+                          <button
+                            key={side}
+                            type="button"
+                            onClick={() =>
+                              updateFurniture(selectedFurniture.id, {
+                                cabinetSinkSide: side,
+                              })
+                            }
+                            className={`rounded border py-1 text-[11px] font-semibold ${
+                              (spec.sinkSide === 'right' ? 'right' : 'left') ===
+                              side
+                                ? 'border-emerald-600 bg-emerald-600 text-white'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    ) : spec.kind === 'u-shape' ? (
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            ['left', 'Wing 1'],
+                            ['center', 'Back Run'],
+                            ['right', 'Wing 2'],
+                          ] as Array<[KitchenSinkSide, string]>
+                        ).map(([side, label]) => (
+                          <button
+                            key={side}
+                            type="button"
+                            onClick={() =>
+                              updateFurniture(selectedFurniture.id, {
+                                cabinetSinkSide: side,
+                              })
+                            }
+                            className={`rounded border py-1 text-[11px] font-semibold ${
+                              spec.sinkSide === side
+                                ? 'border-emerald-600 bg-emerald-600 text-white'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            ['left', 'Left'],
+                            ['center', 'Center'],
+                            ['right', 'Right'],
+                          ] as Array<[KitchenSinkSide, string]>
+                        ).map(([side, label]) => (
+                          <button
+                            key={side}
+                            type="button"
+                            onClick={() =>
+                              updateFurniture(selectedFurniture.id, {
+                                cabinetSinkSide:
+                                  spec.mirrored && side !== 'center'
+                                    ? side === 'left'
+                                      ? 'right'
+                                      : 'left'
+                                    : side,
+                              })
+                            }
+                            className={`rounded border py-1 text-[11px] font-semibold ${
+                              effectiveStraightSide === side
+                                ? 'border-emerald-600 bg-emerald-600 text-white'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <label className="flex cursor-pointer items-center justify-between rounded border border-slate-200 bg-white px-2.5 py-1.5">
+                  <span className="text-[11px] font-semibold text-slate-700">
+                    Include Cooktop / Hob
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={spec.showHob}
+                    onChange={() =>
+                      updateFurniture(selectedFurniture.id, {
+                        cabinetShowHob: !spec.showHob,
+                      })
+                    }
+                    className="rounded border-slate-300 text-emerald-600"
+                  />
+                </label>
+
+                {!spec.isOpenSlab && (
+                  <label className="flex cursor-pointer items-center justify-between rounded border border-slate-200 bg-white px-2.5 py-1.5">
+                    <span className="text-[11px] font-semibold text-slate-700">
+                      Overhead Wall Cabinets
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={spec.upperCabinets}
+                      onChange={() =>
+                        updateFurniture(selectedFurniture.id, {
+                          cabinetUpperCabinets: !spec.upperCabinets,
+                        })
+                      }
+                      className="rounded border-slate-300 text-emerald-600"
+                    />
+                  </label>
+                )}
+              </div>
+            );
+          })()}
 
           {/* STAIRCASE JOINING & GEOMETRY CONTROLS */}
           {isStairItem(selectedFurniture) && (() => {

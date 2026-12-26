@@ -198,6 +198,57 @@ export function generateAutoFurnishForRoom(
     const counter = catalogById('kitchen-counter');
     const hob = catalogById('stove-hob');
     const fridge = catalogById('fridge');
+    if (b.w >= 2800 && b.h >= 2400) {
+      const lCab = catalogById('kitchen-cabinet-l');
+      const lW = Math.min(lCab.widthMm, Math.max(1100, b.w - pad * 2 - fridge.widthMm - 180));
+      const lD = Math.min(lCab.depthMm, Math.max(1100, b.h - pad * 2));
+      const cx = b.minX + pad + lW / 2;
+      const cy = b.minY + pad + lD / 2;
+      if (pointInPolygon({ x: cx, y: cy }, room.polygon)) {
+        // rot=180 + mirror=true places back along top wall and wing along left wall (┌)
+        items.push({
+          catalogId: lCab.catalogId,
+          name: lCab.name,
+          category: lCab.category,
+          x: cx,
+          y: cy,
+          widthMm: lW,
+          depthMm: lD,
+          heightMm: lCab.heightMm,
+          rotationDeg: 180,
+          cabinetMirror: true,
+          cabinetShowHob: true,
+        });
+      }
+      pushIfInside(
+        'fridge',
+        b.maxX - pad - fridge.widthMm / 2,
+        b.minY + pad + fridge.depthMm / 2,
+        0
+      );
+      if (/\bopen\b/i.test(room.name) && b.h >= 2900) {
+        const slab = catalogById('kitchen-open-slab');
+        const slabW = Math.min(slab.widthMm, Math.max(1000, b.w - pad * 2 - 900));
+        const sx = b.minX + pad + slabW / 2;
+        const sy = b.maxY - pad - slab.depthMm / 2;
+        if (pointInPolygon({ x: sx, y: sy }, room.polygon)) {
+          items.push({
+            catalogId: slab.catalogId,
+            name: slab.name,
+            category: slab.category,
+            x: sx,
+            y: sy,
+            widthMm: slabW,
+            depthMm: slab.depthMm,
+            heightMm: slab.heightMm,
+            rotationDeg: 0,
+            cabinetRaisedLedge: true,
+          });
+        }
+      }
+      return items;
+    }
+
     pushIfInside(
       'kitchen-counter',
       b.cx - 350,

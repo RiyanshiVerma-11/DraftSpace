@@ -28,6 +28,10 @@ import {
   resolveFloorStairAssemblies,
   type ResolvedStairAssembly,
 } from '../core/stairs.ts';
+import {
+  buildKitchenCabinetSpec,
+  isKitchenCabinetItem,
+} from '../core/kitchenCabinets.ts';
 import { computeSolarVector, formatSunHour } from '../core/sunlight.ts';
 import {
   formatArea,
@@ -1694,6 +1698,12 @@ function drawFurnitureItem2D(
     return;
   }
 
+  if (isKitchenCabinetItem(item)) {
+    ctx.restore();
+    drawKitchenCabinet2D(ctx, item, cam, selected, false);
+    return;
+  }
+
   // Base footprint box
   ctx.fillStyle = selected
     ? 'rgba(219, 234, 254, 0.9)'
@@ -1940,6 +1950,383 @@ function drawPersonItem2D(
     ctx.textBaseline = 'bottom';
     ctx.fillText(item.name, 0, -envRy - 3);
   }
+  ctx.restore();
+}
+
+export function drawKitchenCabinet2D(
+  ctx: CanvasRenderingContext2D,
+  item: FurnitureItem,
+  cam: CameraState,
+  selected: boolean,
+  isGhost = false
+): void {
+  const z = cam.zoomPxPerMm;
+  const scr = worldToScreen({ x: item.x, y: item.y }, cam);
+  const spec = buildKitchenCabinetSpec(item);
+
+  ctx.save();
+  ctx.translate(scr.x, scr.y);
+  ctx.rotate((item.rotationDeg * Math.PI) / 180);
+
+  if (isGhost) {
+    ctx.globalAlpha = 0.72;
+    ctx.setLineDash([4, 3]);
+  }
+
+  // 1. Crisp seamless polygon outline (hollow interior for L & U shapes)
+  ctx.fillStyle = isGhost
+    ? 'rgba(37, 99, 235, 0.16)'
+    : selected
+      ? 'rgba(219, 234, 254, 0.92)'
+      : '#F8FAFC';
+  ctx.strokeStyle = isGhost || selected ? '#2563EB' : '#475569';
+  ctx.lineWidth = selected ? 1.8 : 1.15;
+
+  ctx.beginPath();
+  spec.outlineLocal.forEach((pt, idx) => {
+    const px = pt.x * z;
+    const py = pt.y * z;
+    if (idx === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  });
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  if (isGhost) {
+    ctx.setLineDash([]);
+  }
+
+  // 2. Wall backsplash lines along back wall edges
+  ctx.strokeStyle = isGhost
+    ? 'rgba(37, 99, 235, 0.5)'
+    : selected
+      ? '#60A5FA'
+      : '#CBD5E1';
+  ctx.lineWidth = Math.max(1, Math.min(2.4, 22 * z));
+  const insetMm = 26;
+  for (const edge of spec.backWallEdges) {
+    ctx.beginPath();
+    ctx.moveTo(
+      (edge.a.x + edge.inwardDir.x * insetMm) * z,
+      (edge.a.y + edge.inwardDir.y * insetMm) * z
+    );
+    ctx.lineTo(
+      (edge.b.x + edge.inwardDir.x * insetMm) * z,
+      (edge.b.y + edge.inwardDir.y * insetMm) * z
+    );
+    ctx.stroke();
+  }
+
+  // 3. Modular cabinet door joinery ticks along working front edges
+  if (!isGhost) {
+    ctx.strokeStyle = selected
+      ? 'rgba(29, 78, 216, 0.35)'
+      : 'rgba(100, 116, 139, 0.35)';
+    ctx.lineWidth = 0.85;
+    for (const arm of spec.arms) {
+      const expSpan = arm.exposedEndOffset - arm.exposedStartOffset;
+      if (expSpan < 450) continue;
+      const doors = Math.max(1, Math.round(expSpan / 580));
+      const tickMm = Math.min(52, arm.counterDepth * 0.1);
+      for (let i = 1; i < doors; i++) {
+        const off = arm.exposedStartOffset + (expSpan * i) / doors;
+        const fx =
+          arm.cx +
+          arm.alongDir.x * off +
+          arm.frontFaceDir.x * (arm.counterDepth / 2);
+        const fy =
+          arm.cy +
+          arm.alongDir.y * off +
+          arm.frontFaceDir.y * (arm.counterDepth / 2);
+        ctx.beginPath();
+        ctx.moveTo(fx * z, fy * z);
+        ctx.lineTo(
+          (fx + arm.wallBackDir.x * tickMm) * z,
+          (fy + arm.wallBackDir.y * tickMm) * z
+        );
+        ctx.stroke();
+      }
+    }
+  }
+
+  // 4. Optional overhead wall cabinet dashed projection
+  if (spec.upperCabinets) {
+    ctx.save();
+    ctx.strokeStyle = isGhost || selected ? '#2563EB' : '#64748B';
+    ctx.lineWidth = 0.9;
+    ctx.setLineDash([4, 3]);
+    for (const arm of spec.arms) {
+      const upDepth = Math.min(340, arm.counterDepth * 0.56);
+      const fromBack = arm.counterDepth / 2 - upDepth;
+      const pA = {
+        x: arm.cx - arm.alongDir.x * (arm.runLen / 2) + arm.wallBackDir.x * fromBack,
+        y: arm.cy - arm.alongDir.y * (arm.runLen / 2) + arm.wallBackDir.y * fromBack,
+      };
+      const pB = {
+        x: arm.cx + arm.alongDir.x * (arm.runLen / 2) + arm.wallBackDir.x * fromBack,
+        y: arm.cy + arm.alongDir.y * (arm.runLen / 2) + arm.wallBackDir.y * fromBack,
+      };
+      ctx.beginPath();
+      ctx.moveTo(pA.x * z, pA.y * z);
+      ctx.lineTo(pB.x * z, pB.y * z);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 4b. Open Kitchen Slab / Island overhang, raised serving ledge, and bar stools
+  if (spec.isOpenSlab) {
+    const W = spec.widthMm;
+    const D = spec.depthMm;
+
+    // Dashed knee-space under-cabinet boundary line on seating side (+D/2)
+    if (spec.overhangDepthMm > 0) {
+      const underY = (D / 2 - spec.overhangDepthMm) * z;
+      ctx.save();
+      ctx.strokeStyle = isGhost || selected ? '#2563EB' : '#94A3B8';
+      ctx.lineWidth = 0.85;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo((-W / 2) * z, underY);
+      ctx.lineTo((W / 2) * z, underY);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Two-tier raised serving ledge along seating edge (+D/2)
+    if (spec.raisedLedge) {
+      const ledgeD = Math.min(240, Math.max(150, D * 0.28));
+      const ly = (D / 2 - ledgeD) * z;
+      ctx.save();
+      ctx.fillStyle = isGhost
+        ? 'rgba(37, 99, 235, 0.14)'
+        : selected
+          ? 'rgba(191, 219, 254, 0.85)'
+          : '#E2E8F0';
+      ctx.strokeStyle = isGhost || selected ? '#1D4ED8' : '#475569';
+      ctx.lineWidth = 1;
+      ctx.fillRect((-W / 2) * z, ly, W * z, ledgeD * z);
+      ctx.strokeRect((-W / 2) * z, ly, W * z, ledgeD * z);
+      ctx.restore();
+    }
+
+    // Architectural bar stools tucked under seating overhang
+    for (const stool of spec.stools) {
+      const sx = stool.cx * z;
+      const sy = stool.cy * z;
+      const sr = Math.max(3.5, stool.radiusMm * z);
+      ctx.save();
+      ctx.fillStyle = isGhost
+        ? 'rgba(37, 99, 235, 0.16)'
+        : selected
+          ? '#DBEAFE'
+          : '#FFFFFF';
+      ctx.strokeStyle = isGhost || selected ? '#2563EB' : '#475569';
+      ctx.lineWidth = selected ? 1.4 : 1;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner seat ring + outer backrest arc hint
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr * 0.65, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr * 0.92, Math.PI * 0.18, Math.PI * 0.82);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // 5. Sink glyph (Single or Double bowl + drainboard + faucet)
+  if (spec.sink) {
+    const sk = spec.sink;
+    const sw = sk.widthMm * z;
+    const sd = sk.depthMm * z;
+    ctx.save();
+    ctx.translate(sk.cx * z, sk.cy * z);
+    ctx.rotate((sk.rotDeg * Math.PI) / 180);
+
+    const strokeCol = isGhost || selected ? '#1D4ED8' : '#475569';
+    ctx.fillStyle = isGhost
+      ? 'rgba(219, 234, 254, 0.5)'
+      : selected
+        ? '#EFF6FF'
+        : '#E2E8F0';
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(-sw / 2, -sd / 2, sw, sd, Math.min(4, sd * 0.14));
+    ctx.fill();
+    ctx.stroke();
+
+    const hasDrainboard =
+      sk.type === 'double'
+        ? sk.widthMm >= 740
+        : sk.widthMm >= 490;
+    const dbRatio = hasDrainboard ? 0.28 : 0;
+    const bowlAreaW = sw * (1 - dbRatio);
+    const bowlAreaCenterX = hasDrainboard
+      ? -sk.drainboardSide * (sw * dbRatio * 0.5)
+      : 0;
+    const padX = Math.max(2, sw * 0.045);
+    const padY = Math.max(2, sd * 0.14);
+
+    if (sk.type === 'double') {
+      const gap = Math.max(1.8, bowlAreaW * 0.06);
+      const innerW = Math.max(4, bowlAreaW - padX * 2 - gap);
+      const b1W = innerW * 0.52;
+      const b2W = innerW * 0.48;
+      const bH = Math.max(3, sd - padY * 2);
+      const leftEdge = bowlAreaCenterX - bowlAreaW / 2 + padX;
+      // Put larger bowl away from drainboard for natural mirror symmetry
+      const firstIsLarger = sk.drainboardSide > 0;
+      const wL = firstIsLarger ? b1W : b2W;
+      const wR = firstIsLarger ? b2W : b1W;
+      const xL = leftEdge + wL / 2;
+      const xR = leftEdge + wL + gap + wR / 2;
+
+      for (const [bx, bw] of [
+        [xL, wL],
+        [xR, wR],
+      ] as Array<[number, number]>) {
+        ctx.fillStyle = isGhost ? 'transparent' : '#F8FAFC';
+        ctx.beginPath();
+        ctx.roundRect(
+          bx - bw / 2,
+          -bH / 2 + padY * 0.15,
+          bw,
+          bH - padY * 0.3,
+          Math.min(3, bw * 0.15)
+        );
+        ctx.fill();
+        ctx.stroke();
+
+        // Drain hole
+        const dr = Math.max(1.2, Math.min(bw, bH) * 0.12);
+        ctx.beginPath();
+        ctx.arc(bx, 0, dr, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else {
+      const bw = Math.max(4, bowlAreaW - padX * 2);
+      const bH = Math.max(3, sd - padY * 2);
+      ctx.fillStyle = isGhost ? 'transparent' : '#F8FAFC';
+      ctx.beginPath();
+      ctx.roundRect(
+        bowlAreaCenterX - bw / 2,
+        -bH / 2 + padY * 0.15,
+        bw,
+        bH - padY * 0.3,
+        Math.min(3, bw * 0.15)
+      );
+      ctx.fill();
+      ctx.stroke();
+
+      const dr = Math.max(1.2, Math.min(bw, bH) * 0.13);
+      ctx.beginPath();
+      ctx.arc(bowlAreaCenterX, 0, dr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Fluted drainboard grooves
+    if (hasDrainboard) {
+      const dbCenter = sk.drainboardSide * (sw * (0.5 - dbRatio * 0.5));
+      const dbHalfW = sw * dbRatio * 0.36;
+      const grooveLines = 4;
+      ctx.lineWidth = 0.75;
+      for (let g = 0; g < grooveLines; g++) {
+        const gy = -sd * 0.28 + (g * sd * 0.56) / (grooveLines - 1);
+        ctx.beginPath();
+        ctx.moveTo(dbCenter - dbHalfW, gy);
+        ctx.lineTo(dbCenter + dbHalfW, gy);
+        ctx.stroke();
+      }
+    }
+
+    // Faucet spout anchored on back edge (-sd/2)
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(bowlAreaCenterX, -sd * 0.44);
+    ctx.lineTo(bowlAreaCenterX, -sd * 0.12);
+    ctx.stroke();
+    ctx.fillStyle = strokeCol;
+    ctx.beginPath();
+    ctx.arc(bowlAreaCenterX, -sd * 0.42, Math.max(1.4, sd * 0.06), 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  // 6. Optional integrated 4-burner Cooktop / Hob glyph
+  if (spec.hob) {
+    const hb = spec.hob;
+    const hw = hb.widthMm * z;
+    const hd = hb.depthMm * z;
+    ctx.save();
+    ctx.translate(hb.cx * z, hb.cy * z);
+    ctx.rotate((hb.rotDeg * Math.PI) / 180);
+
+    ctx.fillStyle = isGhost ? 'rgba(30, 41, 59, 0.12)' : '#E2E8F0';
+    ctx.strokeStyle = isGhost || selected ? '#1D4ED8' : '#334155';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(-hw / 2, -hd / 2, hw, hd, Math.min(3, hw * 0.06));
+    ctx.fill();
+    ctx.stroke();
+
+    const r = Math.max(2, Math.min(hw, hd) * 0.15);
+    const burners: Array<[number, number, number]> = [
+      [-hw * 0.24, -hd * 0.2, 0.9],
+      [hw * 0.24, -hd * 0.2, 1.08],
+      [-hw * 0.24, hd * 0.18, 1.12],
+      [hw * 0.24, hd * 0.18, 0.85],
+    ];
+    for (const [bx, by, scaleR] of burners) {
+      ctx.beginPath();
+      ctx.arc(bx, by, r * scaleR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(bx, by, Math.max(1, r * scaleR * 0.42), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  // 7. Compact label when selected or spacious without overlapping fixtures
+  if (!isGhost && (selected || spec.isOpenSlab) && spec.arms.length > 0) {
+    const cornerArm = spec.arms[0];
+    const labelW = Math.max(32, cornerArm.sizeX * z);
+    if (selected && labelW > 36) {
+      ctx.fillStyle = '#1D4ED8';
+      ctx.font = '700 8.5px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      const topY = -spec.depthMm * 0.5 * z - 4;
+      ctx.fillText(
+        spec.mirrored ? `${item.name} (Reversed)` : item.name,
+        0,
+        topY
+      );
+    } else if (
+      spec.isOpenSlab &&
+      !spec.sink &&
+      !spec.hob &&
+      labelW > 42 &&
+      spec.depthMm * z > 20
+    ) {
+      ctx.fillStyle = '#475569';
+      ctx.font = '600 8.5px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(item.name, 0, -spec.overhangDepthMm * 0.35 * z, labelW - 8);
+    }
+  }
+
   ctx.restore();
 }
 
