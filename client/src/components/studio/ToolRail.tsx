@@ -1,23 +1,28 @@
 import React, { useRef, useState } from 'react';
 import {
   Armchair,
+  Camera,
   Columns3,
   DoorOpen,
   Eye,
   EyeOff,
   Hand,
   Image as ImageIcon,
+  IndianRupee,
   Lock,
   MousePointer2,
   PencilLine,
+  Play,
   RotateCw,
   Ruler,
   Shapes,
+  ShieldCheck,
   Sparkles,
   Square,
   Trash2,
   Unlock,
   Upload,
+  Wind,
   Zap,
 } from 'lucide-react';
 import { aiApi } from '../../api/client.ts';
@@ -43,11 +48,15 @@ import type {
 import { UnitNumberInput } from '../common/UnitNumberInput.tsx';
 import type { ShapeStampDims } from './Canvas2DViewport.tsx';
 
+export type SmartPanelId = 'budget' | 'nbc' | 'climate' | 'tour' | 'render';
+
 interface ToolRailProps {
   shapeDims: ShapeStampDims;
   onChangeShapeDims: (dims: ShapeStampDims) => void;
   mepSubMode?: 'fixture' | 'run';
   onChangeMepSubMode?: (mode: 'fixture' | 'run') => void;
+  activeSmartPanel?: SmartPanelId | null;
+  onToggleSmartPanel?: (panel: SmartPanelId) => void;
 }
 
 const TOOLS: Array<{
@@ -78,11 +87,57 @@ const CATEGORIES: Array<{ id: FurnitureCategory; label: string }> = [
   { id: 'circulation', label: 'Stairs' },
 ];
 
+const SMART_RAIL_ITEMS: Array<{
+  id: SmartPanelId;
+  label: string;
+  title: string;
+  icon: React.ComponentType<{ className?: string }>;
+  activeClass: string;
+}> = [
+  {
+    id: 'budget',
+    label: 'Budget',
+    title: 'Live Budget-to-Design Optimizer',
+    icon: IndianRupee,
+    activeClass: 'bg-emerald-700 text-white shadow-xs',
+  },
+  {
+    id: 'nbc',
+    label: 'NBC',
+    title: 'NBC India 2016 Compliance Auditor',
+    icon: ShieldCheck,
+    activeClass: 'bg-rose-700 text-white shadow-xs',
+  },
+  {
+    id: 'climate',
+    label: 'Climate',
+    title: 'Cross-Ventilation & Summer Heat Audit',
+    icon: Wind,
+    activeClass: 'bg-sky-700 text-white shadow-xs',
+  },
+  {
+    id: 'tour',
+    label: 'Tour',
+    title: 'Auto-Narrated Client Tour',
+    icon: Play,
+    activeClass: 'bg-violet-700 text-white shadow-xs',
+  },
+  {
+    id: 'render',
+    label: 'Render',
+    title: 'AI Photorealistic Render (Before/After)',
+    icon: Camera,
+    activeClass: 'bg-amber-600 text-white shadow-xs',
+  },
+];
+
 export const ToolRail: React.FC<ToolRailProps> = ({
   shapeDims,
   onChangeShapeDims,
   mepSubMode = 'fixture',
   onChangeMepSubMode,
+  activeSmartPanel = null,
+  onToggleSmartPanel,
 }) => {
   const {
     project,
@@ -192,6 +247,33 @@ export const ToolRail: React.FC<ToolRailProps> = ({
             </button>
           );
         })}
+
+        {onToggleSmartPanel && (
+          <div className="mt-1.5 flex w-full flex-col items-center gap-0.5 border-t border-slate-200 pt-1.5">
+            {SMART_RAIL_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = activeSmartPanel === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onToggleSmartPanel(item.id)}
+                  title={item.title}
+                  className={`flex w-12 flex-col items-center gap-0.5 rounded-lg py-1 text-[9px] leading-tight font-semibold transition cursor-pointer ${
+                    active
+                      ? item.activeClass
+                      : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span className="truncate max-w-full px-0.5">
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </aside>
 
       {/* Contextual Secondary Tool Drawer */}

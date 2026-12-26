@@ -14,9 +14,18 @@ import { useStudioStore } from '../../store/studioStore';
  * Value Engineering: drag Target Budget (₹ Lakhs) and watch 3D floor/wall/furniture
  * materials morph in real time with zero API latency.
  */
-export const BudgetSliderBar: React.FC = () => {
+export const BudgetSliderBar: React.FC<{
+  controlledOpen?: boolean;
+  onClosePanel?: () => void;
+}> = ({ controlledOpen, onClosePanel }) => {
   const { project, applyFinishTier } = useStudioStore();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isControlled = typeof controlledOpen === 'boolean';
+  const open = isControlled ? controlledOpen : internalOpen;
+  const closePanel = () => {
+    if (isControlled) onClosePanel?.();
+    else setInternalOpen(false);
+  };
   const [activeTierId, setActiveTierId] = useState<FinishTierId>('standard');
   const [targetBudgetInr, setTargetBudgetInr] = useState<number | null>(null);
 
@@ -26,6 +35,7 @@ export const BudgetSliderBar: React.FC = () => {
   );
 
   if (!project || !range) return null;
+  if (isControlled && !open) return null;
 
   const effectiveTarget =
     targetBudgetInr !== null
@@ -55,12 +65,16 @@ export const BudgetSliderBar: React.FC = () => {
       data-vastu-popover="true"
       onWheel={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
-      className="fixed left-3 bottom-4 z-40 select-text"
+      className={
+        isControlled
+          ? 'fixed left-[64px] bottom-4 z-40 select-text'
+          : 'fixed left-3 bottom-4 z-40 select-text'
+      }
     >
       {!open ? (
         <button
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={() => setInternalOpen(true)}
           title="Live Budget-to-Design Slider — drag budget to morph 3D finishes live"
           className="inline-flex items-center gap-1 rounded-full border border-white bg-emerald-700 px-2.5 py-1 text-[10.5px] font-bold text-white shadow-md hover:bg-emerald-800 hover:scale-105 transition-transform cursor-pointer"
         >
@@ -81,7 +95,7 @@ export const BudgetSliderBar: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={closePanel}
               className="rounded-md p-1 text-slate-700 hover:bg-slate-200 cursor-pointer"
               aria-label="Close Budget Optimizer"
             >

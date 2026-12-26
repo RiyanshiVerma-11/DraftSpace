@@ -14,7 +14,7 @@ import { InspectorPanel } from '../components/studio/InspectorPanel.tsx';
 import { ShareModal } from '../components/studio/ShareModal.tsx';
 import { ShortcutsModal } from '../components/studio/ShortcutsModal.tsx';
 import { StudioHeader } from '../components/studio/StudioHeader.tsx';
-import { ToolRail } from '../components/studio/ToolRail.tsx';
+import { ToolRail, type SmartPanelId } from '../components/studio/ToolRail.tsx';
 import { BudgetSliderBar } from '../components/studio/BudgetSliderBar.tsx';
 import { NbcComplianceDock } from '../components/studio/NbcComplianceDock.tsx';
 import { PhysicsHeatmapDock } from '../components/studio/PhysicsHeatmapDock.tsx';
@@ -47,6 +47,7 @@ export const StudioPage: React.FC = () => {
   const [exportOpen, setExportOpen] = useState(false);
   const [boqTab, setBoqTab] = useState<'boq' | 'insights' | null>(null);
   const [aiTab, setAiTab] = useState<'prompt' | 'critic' | null>(null);
+  const [activeSmartPanel, setActiveSmartPanel] = useState<SmartPanelId | null>(null);
   const [mepSubMode, setMepSubMode] = useState<'fixture' | 'run'>('fixture');
   const [shareOpen, setShareOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -249,6 +250,10 @@ export const StudioPage: React.FC = () => {
             onChangeShapeDims={setShapeDims}
             mepSubMode={mepSubMode}
             onChangeMepSubMode={setMepSubMode}
+            activeSmartPanel={activeSmartPanel}
+            onToggleSmartPanel={(panel) =>
+              setActiveSmartPanel((prev) => (prev === panel ? null : panel))
+            }
           />
         )}
 
@@ -363,11 +368,26 @@ export const StudioPage: React.FC = () => {
 
       {helpOpen && <ShortcutsModal onClose={() => setHelpOpen(false)} />}
 
-      <BudgetSliderBar />
-      <NbcComplianceDock />
-      <PhysicsHeatmapDock />
-      <ClientTourDock />
-      <AiRenderDock />
+      <BudgetSliderBar
+        controlledOpen={activeSmartPanel === 'budget'}
+        onClosePanel={() => setActiveSmartPanel(null)}
+      />
+      <NbcComplianceDock
+        controlledOpen={activeSmartPanel === 'nbc'}
+        onClosePanel={() => setActiveSmartPanel(null)}
+      />
+      <PhysicsHeatmapDock
+        controlledOpen={activeSmartPanel === 'climate'}
+        onClosePanel={() => setActiveSmartPanel(null)}
+      />
+      <ClientTourDock
+        controlledOpen={activeSmartPanel === 'tour'}
+        onClosePanel={() => setActiveSmartPanel(null)}
+      />
+      <AiRenderDock
+        controlledOpen={activeSmartPanel === 'render'}
+        onClosePanel={() => setActiveSmartPanel(null)}
+      />
       <VastuChatbotWidget />
     </div>
   );

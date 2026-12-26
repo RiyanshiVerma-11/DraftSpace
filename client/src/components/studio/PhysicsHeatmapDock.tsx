@@ -19,9 +19,18 @@ function thermalBadge(level: RoomPhysicsAudit['thermalLevel']): string {
 /**
  * Toggleable bottom-left Cross-Ventilation & Indian Summer Thermal Comfort dock.
  */
-export const PhysicsHeatmapDock: React.FC = () => {
+export const PhysicsHeatmapDock: React.FC<{
+  controlledOpen?: boolean;
+  onClosePanel?: () => void;
+}> = ({ controlledOpen, onClosePanel }) => {
   const { project, selectRoom } = useStudioStore();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isControlled = typeof controlledOpen === 'boolean';
+  const open = isControlled ? controlledOpen : internalOpen;
+  const closePanel = () => {
+    if (isControlled) onClosePanel?.();
+    else setInternalOpen(false);
+  };
 
   const report = useMemo(
     () => (project ? analyzeBuildingPhysics(project) : null),
@@ -29,18 +38,23 @@ export const PhysicsHeatmapDock: React.FC = () => {
   );
 
   if (!project || !report) return null;
+  if (isControlled && !open) return null;
 
   return (
     <div
       data-vastu-popover="true"
       onWheel={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
-      className="fixed left-[228px] bottom-4 z-40 select-text"
+      className={
+        isControlled
+          ? 'fixed left-[64px] bottom-4 z-40 select-text'
+          : 'fixed left-[228px] bottom-4 z-40 select-text'
+      }
     >
       {!open ? (
         <button
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={() => setInternalOpen(true)}
           title="Cross-Ventilation & Indian Summer Thermal Comfort Audit"
           className="inline-flex items-center gap-1 rounded-full border border-white bg-sky-700 px-2.5 py-1 text-[10.5px] font-bold text-white shadow-md hover:bg-sky-800 hover:scale-105 transition-transform cursor-pointer"
         >
@@ -65,7 +79,7 @@ export const PhysicsHeatmapDock: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={closePanel}
               className="rounded-md p-1 text-slate-700 hover:bg-slate-200 cursor-pointer"
               aria-label="Close Climate Audit"
             >

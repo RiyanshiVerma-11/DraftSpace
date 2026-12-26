@@ -22,9 +22,18 @@ function statusBadge(status: ComplianceStatus): string {
 /**
  * Toggleable bottom-left NBC India Bye-Law & Setback Compliance Auditor dock.
  */
-export const NbcComplianceDock: React.FC = () => {
+export const NbcComplianceDock: React.FC<{
+  controlledOpen?: boolean;
+  onClosePanel?: () => void;
+}> = ({ controlledOpen, onClosePanel }) => {
   const { project, selectRoom } = useStudioStore();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isControlled = typeof controlledOpen === 'boolean';
+  const open = isControlled ? controlledOpen : internalOpen;
+  const closePanel = () => {
+    if (isControlled) onClosePanel?.();
+    else setInternalOpen(false);
+  };
 
   const report = useMemo(
     () => (project ? auditNbcIndiaCompliance(project) : null),
@@ -32,18 +41,23 @@ export const NbcComplianceDock: React.FC = () => {
   );
 
   if (!project || !report) return null;
+  if (isControlled && !open) return null;
 
   return (
     <div
       data-vastu-popover="true"
       onWheel={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
-      className="fixed left-[136px] bottom-4 z-40 select-text"
+      className={
+        isControlled
+          ? 'fixed left-[64px] bottom-4 z-40 select-text'
+          : 'fixed left-[136px] bottom-4 z-40 select-text'
+      }
     >
       {!open ? (
         <button
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={() => setInternalOpen(true)}
           title="NBC India 2016 Compliance Auditor — min room sizes, ventilation, coverage & FAR"
           className={`inline-flex items-center gap-1 rounded-full border border-white px-2.5 py-1 text-[10.5px] font-bold text-white shadow-md hover:scale-105 transition-transform cursor-pointer ${
             report.status === 'pass'
@@ -78,7 +92,7 @@ export const NbcComplianceDock: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={closePanel}
               className="rounded-md p-1 text-slate-700 hover:bg-slate-200 cursor-pointer"
               aria-label="Close NBC Compliance Auditor"
             >

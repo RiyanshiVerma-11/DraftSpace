@@ -15,12 +15,29 @@ import { useStudioStore } from '../../store/studioStore';
  * Hands-free Auto-Narrated Client Tour mode powered by the browser's
  * built-in Web Speech API (zero API keys, offline-ready for live demos!).
  */
-export const ClientTourDock: React.FC = () => {
+export const ClientTourDock: React.FC<{
+  controlledOpen?: boolean;
+  onClosePanel?: () => void;
+}> = ({ controlledOpen, onClosePanel }) => {
   const { project, selectRoom } = useStudioStore();
-  const [active, setActive] = useState(false);
+  const [internalActive, setInternalActive] = useState(false);
+  const isControlled = typeof controlledOpen === 'boolean';
+  const active = isControlled ? controlledOpen : internalActive;
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
+
+  useEffect(() => {
+    if (isControlled && controlledOpen) {
+      setIndex(0);
+      setPlaying(true);
+    } else if (isControlled && !controlledOpen) {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      setPlaying(false);
+    }
+  }, [isControlled, controlledOpen]);
 
   const stops = useMemo(
     () => (project ? buildClientTourStops(project) : []),
@@ -57,10 +74,11 @@ export const ClientTourDock: React.FC = () => {
   }, [active, index, playing, muted, current?.roomId]);
 
   if (!project || stops.length === 0) return null;
+  if (isControlled && !active) return null;
 
   function startTour() {
     setIndex(0);
-    setActive(true);
+    setInternalActive(true);
     setPlaying(true);
   }
 
@@ -69,7 +87,8 @@ export const ClientTourDock: React.FC = () => {
       window.speechSynthesis.cancel();
     }
     setPlaying(false);
-    setActive(false);
+    if (isControlled) onClosePanel?.();
+    else setInternalActive(false);
   }
 
   return (
@@ -77,7 +96,11 @@ export const ClientTourDock: React.FC = () => {
       data-vastu-popover="true"
       onWheel={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
-      className="fixed left-[334px] bottom-4 z-40 select-text"
+      className={
+        isControlled
+          ? 'fixed left-[64px] bottom-4 z-40 select-text'
+          : 'fixed left-[334px] bottom-4 z-40 select-text'
+      }
     >
       {!active ? (
         <button

@@ -34,9 +34,14 @@ function captureVisible3DCanvas(): string | null {
   }
 }
 
-export const AiRenderDock: React.FC = () => {
+export const AiRenderDock: React.FC<{
+  controlledOpen?: boolean;
+  onClosePanel?: () => void;
+}> = ({ controlledOpen, onClosePanel }) => {
   const { project } = useStudioStore();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isControlled = typeof controlledOpen === 'boolean';
+  const open = isControlled ? controlledOpen : internalOpen;
   const [beforeImg, setBeforeImg] = useState<string | null>(null);
   const [afterImg, setAfterImg] = useState<string | null>(null);
   const [style, setStyle] = useState<string>(STYLE_PRESETS[0]);
@@ -44,13 +49,27 @@ export const AiRenderDock: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  React.useEffect(() => {
+    if (isControlled && controlledOpen) {
+      setError(null);
+      setAfterImg(null);
+      setBeforeImg(captureVisible3DCanvas());
+    }
+  }, [isControlled, controlledOpen]);
+
   if (!project) return null;
+  if (isControlled && !open) return null;
 
   function openAndCapture() {
     setError(null);
     setAfterImg(null);
     setBeforeImg(captureVisible3DCanvas());
-    setOpen(true);
+    setInternalOpen(true);
+  }
+
+  function closeModal() {
+    if (isControlled) onClosePanel?.();
+    else setInternalOpen(false);
   }
 
   async function handleGenerate() {
@@ -83,15 +102,17 @@ export const AiRenderDock: React.FC = () => {
 
   return (
     <>
-      <button
-        type="button"
-        onClick={openAndCapture}
-        title="Turn current 3D view into a photorealistic AI render with Before/After slider"
-        className="fixed left-[430px] bottom-4 z-40 inline-flex items-center gap-1 rounded-full border border-white bg-amber-600 px-2.5 py-1 text-[10.5px] font-bold text-white shadow-md hover:bg-amber-700 hover:scale-105 transition-transform cursor-pointer"
-      >
-        <Camera className="h-3 w-3" />
-        <span>AI Render</span>
-      </button>
+      {!isControlled && (
+        <button
+          type="button"
+          onClick={openAndCapture}
+          title="Turn current 3D view into a photorealistic AI render with Before/After slider"
+          className="fixed left-[430px] bottom-4 z-40 inline-flex items-center gap-1 rounded-full border border-white bg-amber-600 px-2.5 py-1 text-[10.5px] font-bold text-white shadow-md hover:bg-amber-700 hover:scale-105 transition-transform cursor-pointer"
+        >
+          <Camera className="h-3 w-3" />
+          <span>AI Render</span>
+        </button>
+      )}
 
       {open &&
         createPortal(
@@ -114,7 +135,7 @@ export const AiRenderDock: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setOpen(false)}
+                  onClick={closeModal}
                   className="rounded-lg p-1.5 text-slate-700 hover:bg-slate-200 cursor-pointer"
                   aria-label="Close AI Render modal"
                 >
