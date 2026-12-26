@@ -369,17 +369,27 @@ RULES:
    - Staircase: South, West, or SW (avoid NE and center Brahmasthan); clockwise ascending; no Mandir/WC under stairs.
    - Puja Mandir: North-East (Ishanya); worshipper faces East or North.
    - Kitchen: South-East (Agni); cooktop faces East; sink in NE; fridge in SW/NW.
-3. Give practical non-destructive Upay (remedies) when something is already built in a tough zone.
-4. Keep replies concise, scannable, and friendly (short paragraphs or 2-4 bullets).
+3. KEEP IT VERY COMPACT & SCANNABLE — no long essays, no wasted words, and NEVER use raw "**" or markdown stars inside strings.
+4. Clearly separate:
+   - "good": what is ALREADY right (with zone and/or facing if relevant)
+   - "needsFix": what is WRONG and EXACTLY how to fix it (with zone and/or facing if relevant, plus practical non-destructive Upay when walls can't move)
 5. Language: ${
     lang === 'hinglish'
-      ? 'Reply in natural, respectful Hinglish (Roman Hindi + clear English Vastu terms).'
-      : 'Reply in clear, warm English tailored for Indian homeowners.'
+      ? 'Reply in natural, respectful, crisp Hinglish (Roman Hindi + clear English Vastu terms).'
+      : 'Reply in clear, crisp English tailored for Indian homeowners.'
   }
 
 Return ONLY valid JSON:
 {
-  "reply": "your helpful context-aware answer",
+  "summary": "1 short crisp sentence (max 18 words)",
+  "good": [
+    { "item": "Room/Item name", "zone": "e.g. NE", "facing": "e.g. North", "note": "short 4-10 word reason" }
+  ],
+  "needsFix": [
+    { "item": "Room/Item name", "zone": "e.g. SE", "facing": "e.g. East", "issue": "short 4-10 word problem", "fix": "short actionable fix or Upay" }
+  ],
+  "quickTip": "optional 1 short takeaway line (empty string if not needed)",
+  "reply": "1-2 short plain sentences summarizing the answer (no markdown stars)",
   "referencedRooms": ["exact room name(s) mentioned, if any"]
 }`;
 
@@ -387,7 +397,11 @@ Return ONLY valid JSON:
 
   try {
     const result = await invokeStructuredAi<{
-      reply: string;
+      summary?: string;
+      good?: Array<{ item: string; zone?: string; facing?: string; note: string }>;
+      needsFix?: Array<{ item: string; zone?: string; facing?: string; issue: string; fix: string }>;
+      quickTip?: string;
+      reply?: string;
       referencedRooms?: string[];
     }>({
       provider: parseProviderChoice(provider),
@@ -400,8 +414,31 @@ Return ONLY valid JSON:
       }),
     });
 
+    const clean = (s: unknown) => String(s ?? '').replace(/\*\*/g, '').trim();
+    const good = Array.isArray(result.data.good)
+      ? result.data.good.slice(0, 6).map((g) => ({
+          item: clean(g.item),
+          zone: g.zone ? clean(g.zone) : undefined,
+          facing: g.facing ? clean(g.facing) : undefined,
+          note: clean(g.note),
+        }))
+      : [];
+    const needsFix = Array.isArray(result.data.needsFix)
+      ? result.data.needsFix.slice(0, 6).map((n) => ({
+          item: clean(n.item),
+          zone: n.zone ? clean(n.zone) : undefined,
+          facing: n.facing ? clean(n.facing) : undefined,
+          issue: clean(n.issue),
+          fix: clean(n.fix),
+        }))
+      : [];
+
     res.json({
-      reply: String(result.data.reply ?? ''),
+      summary: clean(result.data.summary),
+      good,
+      needsFix,
+      quickTip: clean(result.data.quickTip),
+      reply: clean(result.data.reply || result.data.summary),
       referencedRooms: Array.isArray(result.data.referencedRooms)
         ? result.data.referencedRooms
         : [],

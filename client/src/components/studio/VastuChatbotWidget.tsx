@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  CheckCircle2,
   Compass,
   Loader2,
   MessageCircle,
@@ -7,7 +9,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { aiApi } from '../../api/client';
+import {
+  aiApi,
+  type VastuChatFixItem,
+  type VastuChatGoodItem,
+} from '../../api/client';
 import {
   buildRoomVastuReport,
   type VastuLanguage,
@@ -18,8 +24,30 @@ interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  summary?: string;
+  good?: VastuChatGoodItem[];
+  needsFix?: VastuChatFixItem[];
+  quickTip?: string;
   referencedRooms?: string[];
   provider?: string;
+}
+
+/**
+ * Renders **bold** markers cleanly into <strong> elements so raw double-stars
+ * never appear in older saved messages or plain-text replies.
+ */
+function renderInlineBold(raw: string): React.ReactNode {
+  const parts = raw.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-bold text-slate-950">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
 }
 
 function getChatKey(projectId: string): string {
@@ -89,22 +117,24 @@ export const VastuChatbotWidget: React.FC = () => {
 
   if (!project) return null;
 
-  const firstBedroom = project.rooms.find((r) => r.type === 'bedroom')?.name ?? 'Bedroom';
-  const firstBath = project.rooms.find((r) => r.type === 'bathroom')?.name ?? 'Bathroom';
+  const firstBedroom =
+    project.rooms.find((r) => r.type === 'bedroom')?.name ?? 'Bedroom';
+  const firstBath =
+    project.rooms.find((r) => r.type === 'bathroom')?.name ?? 'Bathroom';
 
   const quickPrompts =
     lang === 'hinglish'
       ? [
           `${firstBedroom} mein bed aur wardrobe kahan rakhun?`,
-          `${firstBath} mein baithte waqt kis side face hona chahiye?`,
-          'Staircase aur Puja Mandir ke liye best jagah?',
-          'Mere ghar mein sabse bada Vastu issue kya hai?',
+          `${firstBath} mein WC facing kis side ho?`,
+          'Staircase aur Mandir ki best jagah?',
+          'Mere ghar mein kya sahi / galat hai?',
         ]
       : [
-          `Where should I place bed and wardrobe in ${firstBedroom}?`,
-          `Which direction should I face while seated in ${firstBath}?`,
-          'Best spot for staircase and Puja Mandir?',
-          'What is the biggest Vastu issue in my plan?',
+          `Bed & wardrobe placement in ${firstBedroom}?`,
+          `Which side should WC face in ${firstBath}?`,
+          'Best spot for staircase & Mandir?',
+          'What is right vs wrong in my plan?',
         ];
 
   async function sendMessage(text: string) {
@@ -126,7 +156,7 @@ export const VastuChatbotWidget: React.FC = () => {
         message: trimmed,
         history: nextHistory.slice(-8).map((m) => ({
           role: m.role,
-          text: m.text,
+          text: m.summary || m.text,
         })),
         houseContext,
         language: lang,
@@ -138,6 +168,10 @@ export const VastuChatbotWidget: React.FC = () => {
           id: `a-${Date.now()}`,
           role: 'assistant',
           text: resp.reply,
+          summary: resp.summary,
+          good: resp.good,
+          needsFix: resp.needsFix,
+          quickTip: resp.quickTip,
           referencedRooms: resp.referencedRooms,
           provider: resp.usedProvider,
         },
@@ -173,20 +207,18 @@ export const VastuChatbotWidget: React.FC = () => {
 
   return (
     <>
-      {/* Floating Chat Trigger */}
       {!open && (
         <button
           type="button"
           onClick={() => setOpen(true)}
           title="Ask Vastu Guru Chat (knows your entire floor plan)"
           aria-label="Open Vastu Guru Chatbot"
-          className="fixed right-5 bottom-5 z-50 flex h-13 w-13 items-center justify-center rounded-full bg-orange-700 text-white shadow-xl border-2 border-white hover:bg-orange-800 hover:scale-105 transition-transform cursor-pointer"
+          className="fixed right-5 bottom-5 z-50 flex h-12 w-12 items-center justify-center rounded-full bg-orange-700 text-white shadow-xl border-2 border-white hover:bg-orange-800 hover:scale-105 transition-transform cursor-pointer"
         >
-          <MessageCircle className="h-6 w-6" />
+          <MessageCircle className="h-5.5 w-5.5" />
         </button>
       )}
 
-      {/* Chat Drawer */}
       {open && (
         <div
           data-vastu-popover="true"
@@ -194,19 +226,19 @@ export const VastuChatbotWidget: React.FC = () => {
           onTouchMove={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           onCopy={(e) => e.stopPropagation()}
-          className="fixed right-5 bottom-5 z-50 flex h-[500px] max-h-[82vh] w-[370px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border-2 border-slate-300 bg-white shadow-2xl select-text text-slate-900"
+          className="fixed right-4 bottom-4 z-50 flex h-[470px] max-h-[80vh] w-[356px] max-w-[calc(100vw-20px)] flex-col overflow-hidden rounded-2xl border-2 border-slate-300 bg-white shadow-2xl select-text text-slate-900"
         >
-          {/* Header */}
-          <div className="flex items-center justify-between border-b border-slate-200 bg-amber-50 px-3.5 py-2.5">
+          {/* Compact Header */}
+          <div className="flex items-center justify-between border-b border-slate-200 bg-amber-50 px-3 py-2">
             <div className="flex items-center gap-2 min-w-0">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange-700 text-white">
-                <Compass className="h-4.5 w-4.5" />
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-orange-700 text-white">
+                <Compass className="h-4 w-4" />
               </div>
-              <div className="min-w-0">
+              <div className="min-w-0 leading-tight">
                 <div className="truncate text-xs font-bold text-slate-950">
                   Vastu Guru Chat
                 </div>
-                <div className="truncate text-[11px] font-medium text-slate-700">
+                <div className="truncate text-[10px] font-semibold text-slate-700">
                   {project.config.facing.toUpperCase()}-Facing · {project.rooms.length} Rooms
                 </div>
               </div>
@@ -217,7 +249,7 @@ export const VastuChatbotWidget: React.FC = () => {
                 onClick={() =>
                   setLang((prev) => (prev === 'hinglish' ? 'en' : 'hinglish'))
                 }
-                className="rounded-md border border-slate-400 bg-white px-2 py-1 text-[11px] font-bold text-slate-900 hover:bg-slate-100 cursor-pointer"
+                className="rounded-md border border-slate-400 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-900 hover:bg-slate-100 cursor-pointer"
                 title="Toggle Hinglish / English"
               >
                 {lang === 'hinglish' ? 'EN' : 'Hinglish'}
@@ -226,7 +258,7 @@ export const VastuChatbotWidget: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setMessages([])}
-                  className="rounded-md p-1.5 text-slate-600 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                  className="rounded-md p-1 text-slate-600 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                   title="Clear chat"
                   aria-label="Clear chat"
                 >
@@ -236,7 +268,7 @@ export const VastuChatbotWidget: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="rounded-md p-1.5 text-slate-700 hover:bg-slate-200 cursor-pointer"
+                className="rounded-md p-1 text-slate-700 hover:bg-slate-200 cursor-pointer"
                 aria-label="Close Vastu Guru Chat"
               >
                 <X className="h-4 w-4" />
@@ -245,21 +277,21 @@ export const VastuChatbotWidget: React.FC = () => {
           </div>
 
           {/* Messages */}
-          <div className="flex-1 overflow-y-auto overscroll-contain space-y-2.5 bg-slate-50/70 p-3">
+          <div className="flex-1 overflow-y-auto overscroll-contain space-y-2 bg-slate-50 p-2.5">
             {messages.length === 0 && (
-              <div className="space-y-2">
-                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-medium text-slate-900 leading-relaxed">
+              <div className="space-y-1.5">
+                <div className="rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-2 text-[11px] font-medium text-slate-900 leading-snug">
                   {lang === 'hinglish'
-                    ? 'Namaste! Main aapke current floor plan ko jaanta hoon. Kisi bhi room, bed, wardrobe, WC facing, staircase ya Mandir ke baare mein seedha pooch sakte hain:'
-                    : 'Namaste! I can see your entire current floor plan. Ask me directly about any room, bed, wardrobe, WC seating direction, staircase, or Puja Mandir:'}
+                    ? 'Namaste! Aapke current floor plan se seedha poochhein — kya sahi hai, kya galat, aur exact fix:'
+                    : 'Namaste! Ask directly about your plan — what is right, what is wrong, and how to fix it:'}
                 </div>
-                <div className="space-y-1.5">
+                <div className="space-y-1">
                   {quickPrompts.map((q) => (
                     <button
                       key={q}
                       type="button"
                       onClick={() => sendMessage(q)}
-                      className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-xs font-medium text-slate-900 hover:border-orange-400 hover:bg-orange-50 cursor-pointer transition-colors"
+                      className="block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-900 hover:border-orange-500 hover:bg-orange-50 cursor-pointer transition-colors"
                     >
                       {q}
                     </button>
@@ -268,60 +300,162 @@ export const VastuChatbotWidget: React.FC = () => {
               </div>
             )}
 
-            {messages.map((m) => (
-              <div
-                key={m.id}
-                className={`flex flex-col ${
-                  m.role === 'user' ? 'items-end' : 'items-start'
-                }`}
-              >
+            {messages.map((m) => {
+              const hasStructured =
+                m.role === 'assistant' &&
+                ((m.good && m.good.length > 0) ||
+                  (m.needsFix && m.needsFix.length > 0));
+
+              return (
                 <div
-                  className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3 py-2 text-xs leading-relaxed ${
-                    m.role === 'user'
-                      ? 'bg-orange-700 text-white font-medium'
-                      : 'border border-slate-300 bg-white text-slate-900 font-medium shadow-xs'
+                  key={m.id}
+                  className={`flex flex-col ${
+                    m.role === 'user' ? 'items-end' : 'items-start'
                   }`}
                 >
-                  {m.text}
-                </div>
-                {m.role === 'assistant' &&
-                  m.referencedRooms &&
-                  m.referencedRooms.length > 0 && (
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {m.referencedRooms.map((rn) => (
-                        <button
-                          key={rn}
-                          type="button"
-                          onClick={() => focusRoomByName(rn)}
-                          className="rounded-full border border-amber-400 bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-950 hover:bg-amber-200 cursor-pointer"
-                          title={`Select ${rn} on plan`}
-                        >
-                          Select {rn}
-                        </button>
-                      ))}
+                  {m.role === 'user' ? (
+                    <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-orange-700 px-2.5 py-1.5 text-[11px] font-medium text-white leading-snug">
+                      {m.text}
+                    </div>
+                  ) : hasStructured ? (
+                    <div className="w-full space-y-1.5 rounded-xl border border-slate-300 bg-white p-2 text-[11px] shadow-xs">
+                      {m.summary && (
+                        <p className="font-semibold text-slate-950 leading-snug">
+                          {renderInlineBold(m.summary)}
+                        </p>
+                      )}
+
+                      {/* ✓ Already Right */}
+                      {m.good && m.good.length > 0 && (
+                        <div className="rounded-lg border border-emerald-300 bg-emerald-50 p-1.5 space-y-1">
+                          <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-emerald-900">
+                            <CheckCircle2 className="h-3 w-3 shrink-0" />
+                            <span>
+                              {lang === 'hinglish' ? 'Sahi Hai' : 'Already Right'}
+                            </span>
+                          </div>
+                          {m.good.map((g, i) => (
+                            <div
+                              key={i}
+                              className="leading-snug text-slate-900"
+                            >
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="font-bold text-emerald-950">
+                                  {g.item}
+                                </span>
+                                {g.zone && (
+                                  <span className="rounded bg-emerald-200/80 px-1 py-px text-[9.5px] font-bold text-emerald-950">
+                                    Zone: {g.zone}
+                                  </span>
+                                )}
+                                {g.facing && (
+                                  <span className="rounded bg-sky-100 px-1 py-px text-[9.5px] font-bold text-sky-950">
+                                    Face: {g.facing}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10.5px] text-slate-800">
+                                {g.note}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* ⚠ Needs Fix */}
+                      {m.needsFix && m.needsFix.length > 0 && (
+                        <div className="rounded-lg border border-rose-300 bg-rose-50 p-1.5 space-y-1.5">
+                          <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-rose-900">
+                            <AlertTriangle className="h-3 w-3 shrink-0" />
+                            <span>
+                              {lang === 'hinglish'
+                                ? 'Badlein / Fix Karein'
+                                : 'Needs Fix'}
+                            </span>
+                          </div>
+                          {m.needsFix.map((n, i) => (
+                            <div
+                              key={i}
+                              className="border-t border-rose-200/80 first:border-t-0 first:pt-0 pt-1 leading-snug text-slate-900"
+                            >
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="font-bold text-rose-950">
+                                  {n.item}
+                                </span>
+                                {n.zone && (
+                                  <span className="rounded bg-rose-200/80 px-1 py-px text-[9.5px] font-bold text-rose-950">
+                                    Zone: {n.zone}
+                                  </span>
+                                )}
+                                {n.facing && (
+                                  <span className="rounded bg-amber-200/80 px-1 py-px text-[9.5px] font-bold text-amber-950">
+                                    Face: {n.facing}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10.5px] text-slate-800">
+                                {n.issue}
+                              </div>
+                              <div className="mt-0.5 text-[10.5px] font-semibold text-emerald-950">
+                                Fix: {n.fix}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {m.quickTip && (
+                        <div className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[10.5px] font-medium text-amber-950">
+                          <strong className="font-bold">Tip:</strong>{' '}
+                          {renderInlineBold(m.quickTip)}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="max-w-[94%] whitespace-pre-wrap rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-[11px] font-medium text-slate-900 leading-snug shadow-xs">
+                      {renderInlineBold(m.text)}
                     </div>
                   )}
-              </div>
-            ))}
+
+                  {m.role === 'assistant' &&
+                    m.referencedRooms &&
+                    m.referencedRooms.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {m.referencedRooms.map((rn) => (
+                          <button
+                            key={rn}
+                            type="button"
+                            onClick={() => focusRoomByName(rn)}
+                            className="rounded-full border border-amber-400 bg-amber-100 px-1.5 py-px text-[9.5px] font-bold text-amber-950 hover:bg-amber-200 cursor-pointer"
+                            title={`Select ${rn} on plan`}
+                          >
+                            {rn}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                </div>
+              );
+            })}
 
             {loading && (
-              <div className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800">
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-800">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-orange-700" />
                 {lang === 'hinglish'
-                  ? 'Vastu Guru soch rahe hain...'
-                  : 'Checking your floor plan...'}
+                  ? 'Plan check ho raha hai...'
+                  : 'Checking your plan...'}
               </div>
             )}
             <div ref={endRef} />
           </div>
 
-          {/* Input */}
+          {/* Compact Input */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               void sendMessage(input);
             }}
-            className="flex items-center gap-2 border-t border-slate-200 bg-white p-2.5"
+            className="flex items-center gap-1.5 border-t border-slate-200 bg-white p-2"
           >
             <input
               type="text"
@@ -329,18 +463,18 @@ export const VastuChatbotWidget: React.FC = () => {
               onChange={(e) => setInput(e.target.value)}
               placeholder={
                 lang === 'hinglish'
-                  ? 'Poocho: Room 3 mein bed kahan rakhun?'
-                  : 'Ask: Where should bed go in Room 3?'
+                  ? 'Poocho: Bed, WC, Mandir...'
+                  : 'Ask: Bed, WC, Mandir...'
               }
-              className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-900 placeholder:text-slate-500 focus:border-orange-500 focus:bg-white focus:outline-none"
+              className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-900 placeholder:text-slate-500 focus:border-orange-500 focus:bg-white focus:outline-none"
             />
             <button
               type="submit"
               disabled={loading || !input.trim()}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-700 text-white hover:bg-orange-800 disabled:opacity-50 cursor-pointer"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange-700 text-white hover:bg-orange-800 disabled:opacity-50 cursor-pointer"
               aria-label="Send message"
             >
-              <Send className="h-4 w-4" />
+              <Send className="h-3.5 w-3.5" />
             </button>
           </form>
         </div>

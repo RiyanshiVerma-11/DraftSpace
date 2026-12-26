@@ -313,7 +313,26 @@ export interface AiVastuConsultResponse {
   model: string;
 }
 
+export interface VastuChatGoodItem {
+  item: string;
+  zone?: string;
+  facing?: string;
+  note: string;
+}
+
+export interface VastuChatFixItem {
+  item: string;
+  zone?: string;
+  facing?: string;
+  issue: string;
+  fix: string;
+}
+
 export interface AiVastuChatResponse {
+  summary?: string;
+  good?: VastuChatGoodItem[];
+  needsFix?: VastuChatFixItem[];
+  quickTip?: string;
   reply: string;
   referencedRooms: string[];
   usedProvider: 'gemini' | 'groq';
