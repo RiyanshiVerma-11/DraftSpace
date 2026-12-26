@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  briefFromPrompt,
+  buildDetailedAiPrompt,
   compileAiLayoutSpec,
   generateFloorPlanFromPrompt,
   parseFloorPlanPrompt,
@@ -360,5 +362,32 @@ describe('Phase 3: Rooms, BOQ Costs, AI Studio & Trace', () => {
     expect(visWalls).toHaveLength(2);
     // Horizontal near-axis should snap identically
     expect(visWalls[0].start.y).toBe(visWalls[0].end.y);
+  });
+
+  it('converts prompts <-> structured AI brief with roomHints cleanly', () => {
+    const brief = briefFromPrompt(
+      '40x60 ft East-facing plot, 3BHK with study and puja room'
+    );
+    expect(brief.breadthVal).toBe(40);
+    expect(brief.lengthVal).toBe(60);
+    expect(brief.facing).toBe('east');
+    expect(brief.bedrooms).toBe(3);
+    expect(brief.studyRoom).toBe(true);
+    expect(brief.pujaRoom).toBe(true);
+
+    const enriched = buildDetailedAiPrompt({
+      ...brief,
+      bathrooms: 3,
+      carParking: true,
+      notes: 'Large front drawing room',
+    });
+    expect(enriched).toContain('40x60 ft east-facing');
+    expect(enriched).toContain('3 bedrooms');
+    expect(enriched).toContain('3 bathrooms');
+    expect(enriched).toContain('Large front drawing room');
+
+    const gen = generateFloorPlanFromPrompt(enriched);
+    expect(gen.roomHints?.some((r) => r.name.includes('Drawing'))).toBe(true);
+    expect(gen.roomHints?.some((r) => r.name.includes('Master'))).toBe(true);
   });
 });

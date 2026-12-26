@@ -20,7 +20,6 @@ import {
 import {
   compileAiLayoutSpec,
   generateFloorPlanFromPrompt,
-  parseFloorPlanPrompt,
 } from '../../core/aiFloorPlanGenerator.ts';
 import {
   analyzeSpaceErgonomics,
@@ -29,19 +28,13 @@ import {
 } from '../../core/spaceCritic.ts';
 import { useStudioStore } from '../../store/studioStore.ts';
 import type { RoomType } from '../../types/floorplan.ts';
+import { AiPromptBriefForm } from './AiPromptBriefForm.tsx';
 
 interface AiStudioModalProps {
   initialTab?: 'prompt' | 'critic';
   onClose: () => void;
   onFitAfterGenerate: () => void;
 }
-
-const SAMPLE_PROMPTS = [
-  '30x50 ft West-facing plot, 2BHK with open kitchen and car parking',
-  '40x60 ft East-facing plot, 3BHK with study room and car parking',
-  '25x40 ft North-facing plot, 1BHK with open kitchen',
-  '12x15 m South-facing plot, 3BHK with dining and open kitchen',
-];
 
 export const AiStudioModal: React.FC<AiStudioModalProps> = ({
   initialTab = 'prompt',
@@ -59,9 +52,6 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
   } = useStudioStore();
 
   const [tab, setTab] = useState<'prompt' | 'critic'>(initialTab);
-  const [prompt, setPrompt] = useState(
-    '30x50 ft West-facing plot, 2BHK with open kitchen and car parking'
-  );
   const [filterSev, setFilterSev] = useState<'all' | 'critical' | 'warning' | 'tip'>(
     'all'
   );
@@ -96,11 +86,6 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
     void refreshStatus();
   }, []);
 
-  const parsedPreview = useMemo(
-    () => (project ? parseFloorPlanPrompt(prompt, project.config) : null),
-    [prompt, project]
-  );
-
   const audit = useMemo(
     () => (project ? analyzeSpaceErgonomics(project) : null),
     [project]
@@ -122,9 +107,8 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
     setKeysOpen(false);
   };
 
-  const handleGenerate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!prompt.trim()) return;
+  const handleGenerate = async (enrichedPrompt: string) => {
+    if (!enrichedPrompt.trim()) return;
     setGenerating(true);
     setGenStatusMsg(null);
 
@@ -132,17 +116,21 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
       if (provider !== 'local' && hasCloudKey) {
         try {
           const remote = await aiApi.generatePlan({
-            prompt: prompt.trim(),
+            prompt: enrichedPrompt.trim(),
             provider,
           });
           const compiled = compileAiLayoutSpec(
             remote.spec,
-            prompt,
+            enrichedPrompt,
             project.config
           );
           const roomHints = (remote.spec.rooms ?? []).map((r) => ({
-            x: (Number(r.xRatio) || 0.5) * (compiled.config.breadthMm ?? project.config.breadthMm),
-            y: (Number(r.yRatio) || 0.5) * (compiled.config.lengthMm ?? project.config.lengthMm),
+            x:
+              (Number(r.xRatio) || 0.5) *
+              (compiled.config.breadthMm ?? project.config.breadthMm),
+            y:
+              (Number(r.yRatio) || 0.5) *
+              (compiled.config.lengthMm ?? project.config.lengthMm),
             name: r.name,
             type: r.type as RoomType,
           }));
@@ -164,12 +152,16 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
         }
       }
 
-      const generated = generateFloorPlanFromPrompt(prompt, project.config);
+      const generated = generateFloorPlanFromPrompt(
+        enrichedPrompt,
+        project.config
+      );
       applyGeneratedFloorPlan({
         config: generated.config,
         walls: generated.walls,
         openings: generated.openings,
         furniture: generated.furniture,
+        roomHints: generated.roomHints,
       });
       setTool('select');
       onClose();
@@ -225,7 +217,7 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+      <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
           <div className="flex items-center gap-3">
@@ -362,8 +354,7 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
               </button>
               <p className="text-[10px] text-slate-500 sm:col-span-3">
                 Session keys stay masked in memory for this browser tab only. You
-                can also store `GEMINI_API_KEY` &amp; `GROQ_API_KEY` in the project
-                `.env` file (auto-loaded by the API server).
+                can also store `GEMINI_API_KEY` &amp; `GROQ_API_KEY` in `.env`.
               </p>
             </form>
           )}
@@ -372,100 +363,22 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-6 text-xs">
           {tab === 'prompt' ? (
-            <form onSubmit={handleGenerate} className="space-y-5">
-              <div>
-                <label className="mb-1.5 block text-sm font-bold text-slate-900">
-                  Describe Your Ideal Floor Plan
-                </label>
-                <textarea
-                  rows={3}
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  placeholder='e.g. "30x50 ft West-facing plot, 2BHK with open kitchen and car parking"'
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-                />
-                <p className="mt-1.5 text-[11px] text-slate-500">
-                  Supports complex custom layouts with Gemini / Groq when keys are
-                  active, and instant deterministic CAD generation offline.
-                </p>
-              </div>
-
-              <div>
-                <span className="mb-2 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                  Quick Examples
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  {SAMPLE_PROMPTS.map((ex) => (
-                    <button
-                      key={ex}
-                      type="button"
-                      onClick={() => setPrompt(ex)}
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50/60"
-                    >
-                      {ex}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {parsedPreview && (
-                <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
-                  <div className="flex items-center gap-2 font-bold text-indigo-900">
-                    <Sparkles className="h-4 w-4 text-indigo-600" />
-                    <span>Detected Plot Parameters</span>
-                  </div>
-                  <div className="mt-2.5 flex flex-wrap gap-2 text-[11px] font-semibold">
-                    <span className="rounded-full bg-white px-2.5 py-1 text-slate-800 shadow-2xs">
-                      Unit: {parsedPreview.unit.toUpperCase()}
-                    </span>
-                    <span className="rounded-full bg-white px-2.5 py-1 text-slate-800 shadow-2xs capitalize">
-                      {parsedPreview.facing} Facing
-                    </span>
-                    <span className="rounded-full bg-white px-2.5 py-1 text-slate-800 shadow-2xs">
-                      {parsedPreview.bhk} BHK Base
-                    </span>
-                    {parsedPreview.openKitchen && (
-                      <span className="rounded-full bg-teal-100 px-2.5 py-1 text-teal-800">
-                        Open Kitchen Divider
-                      </span>
-                    )}
-                    {parsedPreview.carParking && (
-                      <span className="rounded-full bg-blue-100 px-2.5 py-1 text-blue-800">
-                        Car Parking Bay
-                      </span>
-                    )}
-                  </div>
-                </div>
-              )}
-
+            <div className="space-y-3">
               {genStatusMsg && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
                   {genStatusMsg}
                 </div>
               )}
-
-              <div className="flex items-center justify-between border-t border-slate-100 pt-4">
-                <span className="text-[11px] text-slate-500">
-                  Replaces active floor walls &amp; furniture (Undo `Ctrl+Z` supported).
-                </span>
-                <button
-                  type="submit"
-                  disabled={generating}
-                  className="flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
-                >
-                  {generating ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Wand2 className="h-4 w-4" />
-                  )}
-                  <span>
-                    {generating
-                      ? 'Designing Layout...'
-                      : 'Generate 2D + 3D Plan'}
-                  </span>
-                </button>
-              </div>
-            </form>
+              <AiPromptBriefForm
+                baseConfig={project.config}
+                submitting={generating}
+                submitLabel="Generate 2D + 3D Plan"
+                onSubmit={handleGenerate}
+              />
+              <p className="text-[11px] text-slate-400">
+                Replaces active floor geometry (supports Undo `Ctrl+Z`).
+              </p>
+            </div>
           ) : (
             <div className="space-y-4">
               {audit && (
@@ -526,7 +439,8 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
                           'warning',
                           `Warnings (${
                             audit.warningCount +
-                            aiExtraIssues.filter((i) => i.severity === 'warning').length
+                            aiExtraIssues.filter((i) => i.severity === 'warning')
+                              .length
                           })`,
                         ],
                         [

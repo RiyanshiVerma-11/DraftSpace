@@ -2,7 +2,7 @@ import { FURNITURE_CATALOG, OPENING_CATALOG } from './furnitureCatalog.ts';
 import { addWallWithMerge } from './wallOps.ts';
 import { generateBoundaryWalls, getPlotOuterVertices } from './plotGenerator.ts';
 import { detectRooms, getRoomFill } from './roomDetector.ts';
-import { toMm } from './units.ts';
+import { fromMm, roundForUnit, toMm } from './units.ts';
 import { createWallId } from './shapes.ts';
 import { dist } from './geometry.ts';
 import type {
@@ -12,6 +12,7 @@ import type {
   OpeningType,
   Point2D,
   ProjectConfig,
+  RoomType,
   UnitType,
   WallSegment,
 } from '../types/floorplan.ts';
@@ -22,10 +23,24 @@ export interface ParsedFloorPlanPrompt {
   unit: UnitType;
   facing: FacingDirection;
   bhk: number;
+  bathrooms: number;
+  livingRooms: number;
+  kitchens: number;
   openKitchen: boolean;
   carParking: boolean;
+  diningArea: boolean;
   studyRoom: boolean;
+  pujaRoom: boolean;
   balcony: boolean;
+  staircase: boolean;
+  vastuPriority: boolean;
+}
+
+export interface AiRoomHint {
+  x: number;
+  y: number;
+  name: string;
+  type: RoomType;
 }
 
 export interface GeneratedFloorPlanResult {
@@ -35,6 +50,121 @@ export interface GeneratedFloorPlanResult {
   walls: WallSegment[];
   openings: Opening[];
   furniture: FurnitureItem[];
+  roomHints?: AiRoomHint[];
+}
+
+export interface AiFloorPlanBrief {
+  breadthVal: number;
+  lengthVal: number;
+  unit: UnitType;
+  facing: FacingDirection;
+  bedrooms: number;
+  bathrooms: number;
+  livingRooms: number;
+  kitchens: number;
+  openKitchen: boolean;
+  carParking: boolean;
+  diningArea: boolean;
+  studyRoom: boolean;
+  pujaRoom: boolean;
+  balcony: boolean;
+  staircase: boolean;
+  vastuPriority: boolean;
+  notes: string;
+}
+
+export function createDefaultAiBrief(
+  baseConfig?: Partial<ProjectConfig>
+): AiFloorPlanBrief {
+  const unit: UnitType = baseConfig?.unit ?? 'ft';
+  const breadthVal = baseConfig?.breadthMm
+    ? roundForUnit(fromMm(baseConfig.breadthMm, unit), unit)
+    : unit === 'm'
+      ? 9
+      : unit === 'cm'
+        ? 900
+        : 30;
+  const lengthVal = baseConfig?.lengthMm
+    ? roundForUnit(fromMm(baseConfig.lengthMm, unit), unit)
+    : unit === 'm'
+      ? 15
+      : unit === 'cm'
+        ? 1500
+        : 50;
+  return {
+    breadthVal,
+    lengthVal,
+    unit,
+    facing: baseConfig?.facing ?? 'west',
+    bedrooms: 2,
+    bathrooms: 2,
+    livingRooms: 1,
+    kitchens: 1,
+    openKitchen: true,
+    carParking: true,
+    diningArea: true,
+    studyRoom: false,
+    pujaRoom: false,
+    balcony: false,
+    staircase: false,
+    vastuPriority: true,
+    notes: '',
+  };
+}
+
+export function briefFromPrompt(
+  prompt: string,
+  baseConfig?: Partial<ProjectConfig>
+): AiFloorPlanBrief {
+  const p = parseFloorPlanPrompt(prompt, baseConfig);
+  const breadthVal = roundForUnit(fromMm(p.breadthMm, p.unit), p.unit);
+  const lengthVal = roundForUnit(fromMm(p.lengthMm, p.unit), p.unit);
+  return {
+    breadthVal,
+    lengthVal,
+    unit: p.unit,
+    facing: p.facing,
+    bedrooms: p.bhk,
+    bathrooms: p.bathrooms,
+    livingRooms: p.livingRooms,
+    kitchens: p.kitchens,
+    openKitchen: p.openKitchen,
+    carParking: p.carParking,
+    diningArea: p.diningArea,
+    studyRoom: p.studyRoom,
+    pujaRoom: p.pujaRoom,
+    balcony: p.balcony,
+    staircase: p.staircase,
+    vastuPriority: p.vastuPriority,
+    notes: '',
+  };
+}
+
+export function buildDetailedAiPrompt(brief: AiFloorPlanBrief): string {
+  const extras: string[] = [];
+  if (brief.kitchens > 0) {
+    extras.push(
+      brief.openKitchen
+        ? `${brief.kitchens} open kitchen (virtual divider to living/dining)`
+        : `${brief.kitchens} closed kitchen`
+    );
+  }
+  if (brief.diningArea) extras.push('dedicated dining area');
+  if (brief.carParking) extras.push('front car parking / porch');
+  if (brief.studyRoom) extras.push('study / home office');
+  if (brief.pujaRoom) extras.push('puja / prayer room');
+  if (brief.balcony) extras.push('balcony / veranda');
+  if (brief.staircase) extras.push('interior staircase (duplex ready)');
+  if (brief.vastuPriority) extras.push('follow Vastu quadrant principles');
+
+  const lines = [
+    `${brief.breadthVal}x${brief.lengthVal} ${brief.unit} ${brief.facing}-facing plot.`,
+    `Rooms required: ${brief.bedrooms} bedrooms (${brief.bedrooms}BHK), ${brief.livingRooms} drawing/living room${brief.livingRooms > 1 ? 's' : ''}, ${brief.bathrooms} bathroom${brief.bathrooms > 1 ? 's' : ''}.`,
+    extras.length > 0 ? `Includes: ${extras.join(', ')}.` : '',
+    brief.notes.trim() ? `Additional notes: ${brief.notes.trim()}` : '',
+  ].filter(Boolean);
+
+  return lines.join(' ');
 }
 
 function normalizePromptUnit(raw?: string): UnitType {
@@ -82,20 +212,36 @@ export function parseFloorPlanPrompt(
   else if (/\bsouth\b/.test(lower)) facing = 'south';
 
   let bhk = 2;
-  const bhkMatch = lower.match(/([1-4])\s*(?:bhk|bed|bedroom|br)\b/);
+  const bhkMatch = lower.match(/([1-5])\s*(?:bhk|bed|bedrooms?|br)\b/);
   if (bhkMatch) {
-    bhk = Math.max(1, Math.min(4, Number(bhkMatch[1])));
+    bhk = Math.max(1, Math.min(5, Number(bhkMatch[1])));
   } else if (/\bstudio\b/.test(lower)) {
     bhk = 1;
   }
+
+  let bathrooms = bhk;
+  const bathMatch = lower.match(/([1-4])\s*(?:bath|bathrooms?|toilets?|wc)\b/);
+  if (bathMatch) bathrooms = Math.max(1, Math.min(4, Number(bathMatch[1])));
+
+  let livingRooms = 1;
+  const livMatch = lower.match(/([1-2])\s*(?:drawing|living|hall)\b/);
+  if (livMatch) livingRooms = Math.max(1, Math.min(2, Number(livMatch[1])));
+
+  let kitchens = 1;
+  const kitMatch = lower.match(/([0-2])\s*(?:open\s+|closed\s+)?kitchen/);
+  if (kitMatch) kitchens = Math.max(0, Math.min(2, Number(kitMatch[1])));
 
   const openKitchen =
     /\bopen\s*kitchen\b|\bkitchen\s*island\b|\bamerican\s*kitchen\b/.test(lower);
   const carParking = /\b(?:car\s*)?parking\b|\bgarage\b|\bcarport\b|\bporch\b/.test(
     lower
   );
+  const diningArea = /\bdining\b/.test(lower);
   const studyRoom = /\bstudy\b|\boffice\b|\bwork\s*room\b/.test(lower);
+  const pujaRoom = /\bpuja\b|\bpooja\b|\bprayer\b/.test(lower);
   const balcony = /\bbalcony\b|\bveranda\b|\bdeck\b/.test(lower);
+  const staircase = /\bstair(?:s|case)?\b|\bduplex\b/.test(lower);
+  const vastuPriority = /\bvastu\b/.test(lower);
 
   return {
     breadthMm,
@@ -103,10 +249,17 @@ export function parseFloorPlanPrompt(
     unit,
     facing,
     bhk,
+    bathrooms,
+    livingRooms,
+    kitchens,
     openKitchen,
     carParking,
+    diningArea,
     studyRoom,
+    pujaRoom,
     balcony,
+    staircase,
+    vastuPriority,
   };
 }
 
@@ -245,14 +398,30 @@ export function generateFloorPlanFromPrompt(
 
   const openings: Opening[] = [];
   const furniture: FurnitureItem[] = [];
+  const roomHints: AiRoomHint[] = [];
 
-  // 1) Front Zone (Living + optional Car Parking at front-right)
+  // 1) Front Zone (Drawing / Living + optional Car Parking at front-right)
   const parkingW = parsed.carParking
     ? Math.max(2700, Math.min(W * 0.38, 3600))
     : 0;
   const xPark = parsed.carParking ? Math.round(W - parkingW) : W;
   const livingCx = xPark / 2;
   const livingCy = (yFrontSplit + L) / 2;
+
+  roomHints.push({
+    x: livingCx,
+    y: livingCy,
+    name: 'Drawing / Living Room',
+    type: 'living',
+  });
+  if (parsed.carParking) {
+    roomHints.push({
+      x: xPark + parkingW / 2,
+      y: livingCy,
+      name: 'Car Parking',
+      type: 'garage',
+    });
+  }
 
   pushWall({ x: 0, y: yFrontSplit }, { x: W, y: yFrontSplit });
   if (parsed.carParking) {
@@ -420,14 +589,84 @@ export function generateFloorPlanFromPrompt(
     addOpeningOnWall(openings, w, 'door-single', mid, doorH);
   }
 
-  // Run room detector so areas are accurate right away
+  // Run room detector and apply roomHints so names & types reflect the brief immediately
   detectRooms(walls, []);
+
+  // Populate kitchen, bedroom, study, and bathroom roomHints matching the structural layout
+  const kitchenWEst = Math.max(2400, Math.min(W * 0.36, 3600));
+  if (parsed.bhk === 1) {
+    const xBed = Math.round(W * 0.66);
+    roomHints.push({ x: xBed / 2, y: yFrontSplit / 2, name: 'Bedroom 1', type: 'bedroom' });
+    roomHints.push({ x: (xBed + W) / 2, y: yFrontSplit / 2, name: 'Bathroom 1', type: 'bathroom' });
+    roomHints.push({
+      x: (W * 0.62 + xPark) / 2,
+      y: (yFrontSplit + L) / 2,
+      name: parsed.openKitchen ? 'Open Kitchen' : 'Kitchen',
+      type: 'kitchen',
+    });
+  } else {
+    roomHints.push({
+      x: kitchenWEst / 2,
+      y: (yRearSplit + yFrontSplit) / 2,
+      name: parsed.openKitchen ? 'Open Kitchen' : 'Kitchen',
+      type: 'kitchen',
+    });
+    const xRightMid = Math.round(
+      W -
+        (parsed.bhk >= 3 || parsed.studyRoom
+          ? Math.max(2600, Math.min(W * 0.34, 3800))
+          : Math.max(1800, Math.min(W * 0.24, 2400)))
+    );
+    roomHints.push({
+      x: (kitchenWEst + Math.min(xRightMid, W)) / 2,
+      y: (yRearSplit + yFrontSplit) / 2,
+      name: parsed.diningArea ? 'Dining Hall' : 'Family Hall',
+      type: 'dining',
+    });
+    roomHints.push({
+      x: (xRightMid + W) / 2,
+      y: (yRearSplit + yFrontSplit) / 2,
+      name:
+        parsed.bhk >= 3
+          ? 'Bedroom 3'
+          : parsed.studyRoom
+            ? 'Study Room'
+            : parsed.pujaRoom
+              ? 'Puja & Utility'
+              : 'Common Bath',
+      type: parsed.bhk >= 3 ? 'bedroom' : parsed.studyRoom ? 'study' : 'bathroom',
+    });
+    roomHints.push({
+      x: W * 0.22,
+      y: yRearSplit / 2,
+      name: 'Master Bedroom',
+      type: 'bedroom',
+    });
+    roomHints.push({
+      x: W * 0.76,
+      y: yRearSplit / 2,
+      name: 'Bedroom 2',
+      type: 'bedroom',
+    });
+  }
+
+  if (parsed.staircase && frontDepth > 3200) {
+    const stair = makeCatalogFurn(
+      'stairs-straight',
+      Math.max(bw + 700, livingCx + 950),
+      yFrontSplit + frontDepth * 0.52,
+      90
+    );
+    if (stair) furniture.push(stair);
+  }
 
   const features: string[] = [`${parsed.bhk}BHK`];
   if (parsed.openKitchen) features.push('Open Kitchen');
   if (parsed.carParking) features.push('Car Parking');
   if (parsed.studyRoom) features.push('Study');
   if (parsed.balcony) features.push('Balcony');
+  if (parsed.pujaRoom) features.push('Puja');
+  if (parsed.staircase) features.push('Stairs');
 
   return {
     parsed,
@@ -436,6 +675,7 @@ export function generateFloorPlanFromPrompt(
     walls,
     openings,
     furniture,
+    roomHints,
   };
 }
 
