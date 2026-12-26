@@ -4,6 +4,7 @@ import {
   ChevronUp,
   FlipHorizontal2,
   FlipVertical2,
+  Info,
   LocateFixed,
   Maximize2,
   Minus,
@@ -12,6 +13,11 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
+import {
+  buildRoomVastuReport,
+  getLivePlacementVastuHint,
+} from '../../core/vastuRules.ts';
+import { VastuInfoPanel } from './VastuInfoPanel.tsx';
 import {
   drawStairAssembly2D,
   getRoomSwapHandleBoxPx,
@@ -184,6 +190,7 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
     sourceName: string;
     targetName: string;
   } | null>(null);
+  const [vastuPopoverRoomId, setVastuPopoverRoomId] = useState<string | null>(null);
   const roomHoldTimerRef = useRef<number | null>(null);
 
   // Blueprint image cache + calibration state
@@ -2645,6 +2652,83 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
           className="w-full cursor-grab rounded-full bg-slate-500/80 transition-colors hover:bg-blue-600 active:cursor-grabbing active:bg-blue-700"
         />
       </div>
+
+      {/* Floating 'i' Vastu Info Badge on Selected Room */}
+      {(() => {
+        const selRoom = selectedRoomId
+          ? project.rooms.find((r) => r.id === selectedRoomId) ?? null
+          : null;
+        if (!selRoom || roomSwapDrag) return null;
+        const report = buildRoomVastuReport(selRoom, project);
+        const scr = worldToScreen(selRoom.center, camera);
+        const inView =
+          scr.x >= 20 &&
+          scr.x <= viewportSize.w - 40 &&
+          scr.y >= 20 &&
+          scr.y <= viewportSize.h - 40;
+        const badgeColor =
+          report.status === 'ideal'
+            ? 'bg-emerald-600 hover:bg-emerald-700 border-emerald-200'
+            : report.status === 'neutral'
+              ? 'bg-amber-500 hover:bg-amber-600 border-amber-200'
+              : 'bg-rose-600 hover:bg-rose-700 border-rose-200';
+        const isOpen = vastuPopoverRoomId === selRoom.id;
+        return (
+          <>
+            {inView && (
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setVastuPopoverRoomId(isOpen ? null : selRoom.id);
+                }}
+                style={{
+                  left: Math.min(viewportSize.w - 42, Math.max(12, scr.x + 56)),
+                  top: Math.max(12, Math.min(viewportSize.h - 42, scr.y - 34)),
+                }}
+                title={`Vastu Guide: ${selRoom.name} (${report.score}/100 · ${report.compassZone}) — Click to open`}
+                aria-label={`Open Vastu Guide for ${selRoom.name}`}
+                className={`absolute z-30 flex h-7 w-7 items-center justify-center rounded-full border-2 text-white shadow-lg transition-transform hover:scale-110 cursor-pointer ${badgeColor}`}
+              >
+                <Info className="h-4 w-4" />
+              </button>
+            )}
+            {isOpen && (
+              <div className="absolute right-5 top-14 z-40">
+                <VastuInfoPanel
+                  room={selRoom}
+                  project={project}
+                  mode="popover"
+                  onClose={() => setVastuPopoverRoomId(null)}
+                />
+              </div>
+            )}
+          </>
+        );
+      })()}
+
+      {/* Live Vastu Micro-Hint Pill for Selected Bed / WC / Wardrobe / Mandir / Hob / Stairs */}
+      {(() => {
+        if (!selectedFurnitureId || roomSwapDrag) return null;
+        const item = project.furniture.find((f) => f.id === selectedFurnitureId);
+        if (!item) return null;
+        const hint = getLivePlacementVastuHint(item, project);
+        if (!hint) return null;
+        const pillClass =
+          hint.status === 'ideal'
+            ? 'border-emerald-200 bg-emerald-50/95 text-emerald-800'
+            : hint.status === 'neutral'
+              ? 'border-amber-200 bg-amber-50/95 text-amber-800'
+              : 'border-rose-200 bg-rose-50/95 text-rose-800';
+        return (
+          <div
+            className={`pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full border px-3 py-1 text-[11px] font-semibold shadow-md backdrop-blur-xs ${pillClass}`}
+          >
+            Vastu · {hint.labelEn}
+          </div>
+        );
+      })()}
     </div>
   );
 };

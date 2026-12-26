@@ -276,4 +276,26 @@ export const aiApi = {
       body: JSON.stringify(payload),
     });
   },
+  consultVastu(payload: {
+    roomReport: Record<string, unknown>;
+    houseRooms: Array<Record<string, unknown>>;
+    language: 'en' | 'hinglish';
+    provider?: 'auto' | 'gemini' | 'groq';
+  }) {
+    return request<AiVastuConsultResponse>('/ai/vastu-consult', {
+      method: 'POST',
+      headers: getAiHeaders(),
+      body: JSON.stringify(payload),
+    });
+  },
 };
+
+export interface AiVastuConsultResponse {
+  summary: string;
+  score: number;
+  idealPlacements: string[];
+  issuesFound: string[];
+  remedies: string[];
+  usedProvider: 'gemini' | 'groq';
+  model: string;
+}

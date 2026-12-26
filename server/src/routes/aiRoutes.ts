@@ -253,3 +253,89 @@ Return ONLY JSON:
     res.status(status).json({ error: msg });
   }
 });
+
+aiRouter.post('/vastu-consult', async (req: AuthenticatedRequest, res: Response) => {
+  const { roomReport, houseRooms, language, provider } = req.body as {
+    roomReport?: Record<string, unknown>;
+    houseRooms?: Array<Record<string, unknown>>;
+    language?: 'en' | 'hinglish';
+    provider?: unknown;
+  };
+  if (!roomReport || typeof roomReport !== 'object') {
+    res.status(400).json({ error: 'roomReport payload is required.' });
+    return;
+  }
+
+  const lang = language === 'hinglish' ? 'hinglish' : 'en';
+  const creds = resolveAiCredentials(req.headers);
+
+  const systemPrompt = `You are a highly experienced Indian Vastu Shastra consultant and residential architect (home astrologer) advising families designing their own home in India.
+You ALWAYS receive exact pre-computed compass directions (plot facing, room compass zone, front/middle/back depth zone relative to the front road/entrance, door walls, and exact furniture/WC/bed/wardrobe/staircase/mandir orientations). Trust those directions completely — NEVER contradict or invent different directions.
+
+CRITICAL CONTEXT-AWARE PLANNING RULES:
+1. Think in Indian home spatial flow relative to the plot's front road/entrance (plotFacing):
+   - Front zone (near road/entrance): Drawing/Living Room, Foyer, Verandah/Sit-out, Parking.
+   - Do NOT recommend putting a Master Bedroom or washroom right at the front entrance — bedrooms belong toward the rear/private end (e.g., SW/S/W) while Drawing/Living stays at the front!
+   - Kitchen: South-East (Agni corner), cooktop facing East, sink away in North-East, fridge in SW/NW.
+   - Master Bedroom: South-West (Nairutya) at the rear/private end; bed headboard South or West (never North); heavy wardrobe on South or West wall (opening North/East); avoid mirror directly facing bed.
+   - Washroom/Toilet: North-West (Vayu) or West; ALWAYS explicitly state which direction the person should face while sitting on the WC seat (North or South is ideal; avoid East/NE).
+   - Staircase: South, West, or South-West (never NE or Brahmasthan center); clockwise ascending direction; never place Puja Mandir or WC under stairs.
+   - Puja Temple/Mandir: North-East (Ishanya); worshipper faces East or North; never share a wall with a WC.
+2. Check how the selected room interacts with the REST of the house (houseRooms context: where other bedrooms, living room, kitchen, and bathrooms are placed relative to front/middle/back).
+3. If a room or item is already in a non-ideal spot, give practical non-destructive Vastu remedies (Upay) — colors, lighting, copper/brass/pyramid/rock-salt placement, mirrors, curtains, furniture rotation — so the user doesn't feel forced to break walls.
+4. Language instruction: ${
+    lang === 'hinglish'
+      ? 'Write EVERY string in natural, warm, respectful Hinglish (Roman script Hindi + English terms like "South-West zone", "Bed ka sir", "WC par baithte waqt", "Upay").'
+      : 'Write EVERY string in clear, warm, easy-to-understand English tailored for Indian homeowners (using familiar terms like Ishanya, Agni, Nairutya, Brahmasthan, Upay where helpful).'
+  }
+
+Return ONLY valid JSON:
+{
+  "summary": "2-3 sentences tailored to plot facing, front-vs-back house context, and this room's zone",
+  "score": 0,
+  "idealPlacements": ["concrete bullet 1", "concrete bullet 2", "concrete bullet 3", "concrete bullet 4"],
+  "issuesFound": ["specific issue based on current furniture/door/WC/zone", ...],
+  "remedies": ["practical non-destructive Upay 1", "Upay 2", "Upay 3"]
+}`;
+
+  try {
+    const result = await invokeStructuredAi<{
+      summary: string;
+      score: number;
+      idealPlacements: string[];
+      issuesFound: string[];
+      remedies: string[];
+    }>({
+      provider: parseProviderChoice(provider),
+      creds,
+      systemPrompt,
+      userPrompt: JSON.stringify({
+        selectedRoom: roomReport,
+        wholeHouseContext: Array.isArray(houseRooms) ? houseRooms : [],
+      }),
+    });
+
+    res.json({
+      summary: String(result.data.summary ?? ''),
+      score:
+        typeof result.data.score === 'number'
+          ? Math.max(0, Math.min(100, Math.round(result.data.score)))
+          : Number(roomReport.score ?? 65),
+      idealPlacements: Array.isArray(result.data.idealPlacements)
+        ? result.data.idealPlacements
+        : [],
+      issuesFound: Array.isArray(result.data.issuesFound)
+        ? result.data.issuesFound
+        : [],
+      remedies: Array.isArray(result.data.remedies)
+        ? result.data.remedies
+        : [],
+      usedProvider: result.usedProvider,
+      model: result.model,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'AI Vastu consultation failed';
+    const status = msg === 'NO_API_KEY_CONFIGURED' ? 400 : 502;
+    res.status(status).json({ error: msg });
+  }
+});

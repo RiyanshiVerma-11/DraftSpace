@@ -23,6 +23,7 @@ import {
 } from '../../canvas/materials3d.ts';
 import { angleDeg, dist } from '../../core/geometry.ts';
 import { analyzeProjectInsights } from '../../core/insights.ts';
+import { VastuInfoPanel } from './VastuInfoPanel.tsx';
 import { computePlotMetrics } from '../../core/plotGenerator.ts';
 import { getRoomResizeCapability } from '../../core/roomResize.ts';
 import {
@@ -1139,6 +1140,11 @@ export const InspectorPanel: React.FC<{
               </p>
             </div>
           )}
+
+          {/* India-First Vastu Guide ('i') & AI Vastu Guru */}
+          <div className="border-t border-slate-200 pt-3">
+            <VastuInfoPanel room={selectedRoom} project={project} mode="inline" />
+          </div>
 
           <div className="space-y-2 border-t border-slate-200 pt-3">
             <button
