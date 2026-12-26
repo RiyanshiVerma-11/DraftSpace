@@ -339,3 +339,78 @@ Return ONLY valid JSON:
     res.status(status).json({ error: msg });
   }
 });
+
+aiRouter.post('/vastu-chat', async (req: AuthenticatedRequest, res: Response) => {
+  const { message, history, houseContext, language, provider } = req.body as {
+    message?: string;
+    history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+    houseContext?: Record<string, unknown>;
+    language?: 'en' | 'hinglish';
+    provider?: unknown;
+  };
+  if (!message || typeof message !== 'string' || !message.trim()) {
+    res.status(400).json({ error: 'message is required.' });
+    return;
+  }
+
+  const lang = language === 'hinglish' ? 'hinglish' : 'en';
+  const creds = resolveAiCredentials(req.headers);
+
+  const systemPrompt = `You are "DraftSpace Vastu Guru", a warm, practical, context-aware Indian Vastu Shastra & residential architecture assistant embedded inside a live floor-plan editor.
+You receive the user's ENTIRE current floor plan in houseContext (plotFacing, plot size, EVERY room with its exact compassZone, depthZone [front/middle/back], doorWalls, and furniture/WC/bed/wardrobe/staircase/mandir orientations).
+
+RULES:
+1. Answer DIRECTLY about the user's actual rooms and furniture (by exact room name like "Room 3", "Master Bedroom", "Attached Bath", etc.). Never guess directions that contradict houseContext.
+2. Context-aware Indian home rules:
+   - Plot facing determines front/entrance side. Drawing/Living room belongs at the front; Master Bedroom belongs toward the rear/private end (SW/S/W), NOT at the front entrance.
+   - Bed headboard: South or West ideal (never North).
+   - Wardrobe/storage: South or West wall, opening North or East.
+   - Washroom/WC seated facing direction: North or South is ideal (avoid East/NE while sitting on WC). Zone: NW or West.
+   - Staircase: South, West, or SW (avoid NE and center Brahmasthan); clockwise ascending; no Mandir/WC under stairs.
+   - Puja Mandir: North-East (Ishanya); worshipper faces East or North.
+   - Kitchen: South-East (Agni); cooktop faces East; sink in NE; fridge in SW/NW.
+3. Give practical non-destructive Upay (remedies) when something is already built in a tough zone.
+4. Keep replies concise, scannable, and friendly (short paragraphs or 2-4 bullets).
+5. Language: ${
+    lang === 'hinglish'
+      ? 'Reply in natural, respectful Hinglish (Roman Hindi + clear English Vastu terms).'
+      : 'Reply in clear, warm English tailored for Indian homeowners.'
+  }
+
+Return ONLY valid JSON:
+{
+  "reply": "your helpful context-aware answer",
+  "referencedRooms": ["exact room name(s) mentioned, if any"]
+}`;
+
+  const recentHistory = Array.isArray(history) ? history.slice(-8) : [];
+
+  try {
+    const result = await invokeStructuredAi<{
+      reply: string;
+      referencedRooms?: string[];
+    }>({
+      provider: parseProviderChoice(provider),
+      creds,
+      systemPrompt,
+      userPrompt: JSON.stringify({
+        question: message.trim(),
+        recentConversation: recentHistory,
+        currentFloorPlan: houseContext ?? {},
+      }),
+    });
+
+    res.json({
+      reply: String(result.data.reply ?? ''),
+      referencedRooms: Array.isArray(result.data.referencedRooms)
+        ? result.data.referencedRooms
+        : [],
+      usedProvider: result.usedProvider,
+      model: result.model,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'AI Vastu chat failed';
+    const status = msg === 'NO_API_KEY_CONFIGURED' ? 400 : 502;
+    res.status(status).json({ error: msg });
+  }
+});

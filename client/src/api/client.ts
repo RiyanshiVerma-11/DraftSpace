@@ -288,6 +288,19 @@ export const aiApi = {
       body: JSON.stringify(payload),
     });
   },
+  chatVastu(payload: {
+    message: string;
+    history: Array<{ role: 'user' | 'assistant'; text: string }>;
+    houseContext: Record<string, unknown>;
+    language: 'en' | 'hinglish';
+    provider?: 'auto' | 'gemini' | 'groq';
+  }) {
+    return request<AiVastuChatResponse>('/ai/vastu-chat', {
+      method: 'POST',
+      headers: getAiHeaders(),
+      body: JSON.stringify(payload),
+    });
+  },
 };
 
 export interface AiVastuConsultResponse {
@@ -296,6 +309,13 @@ export interface AiVastuConsultResponse {
   idealPlacements: string[];
   issuesFound: string[];
   remedies: string[];
+  usedProvider: 'gemini' | 'groq';
+  model: string;
+}
+
+export interface AiVastuChatResponse {
+  reply: string;
+  referencedRooms: string[];
   usedProvider: 'gemini' | 'groq';
   model: string;
 }

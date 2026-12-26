@@ -1,14 +1,22 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Bookmark,
+  BookmarkCheck,
   CheckCircle2,
   Compass,
+  CopyPlus,
+  ExternalLink,
+  History,
   Info,
   Loader2,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
-import { aiApi, type AiVastuConsultResponse } from '../../api/client';
+import { useNavigate } from 'react-router-dom';
+import { aiApi, projectsApi, type AiVastuConsultResponse } from '../../api/client';
+import { applyDeterministicVastuFixesOnCopy, type VastuFixChange } from '../../core/vastuAutoFix';
 import {
   buildRoomVastuReport,
   getCompassZoneForPoint,
@@ -19,8 +27,47 @@ import {
 } from '../../core/vastuRules';
 import type { FloorPlanProject, RoomZone } from '../../types/floorplan';
 
-// Simple in-memory cache so re-opening 'i' doesn't re-hit Gemini/Groq unnecessarily
 const vastuAiCache = new Map<string, AiVastuConsultResponse>();
+
+export interface SavedVastuReportEntry {
+  id: string;
+  savedAt: string;
+  roomId: string;
+  roomName: string;
+  compassZone: string;
+  plotFacingLabel: string;
+  language: VastuLanguage;
+  result: AiVastuConsultResponse;
+}
+
+function getReportsStorageKey(projectId: string): string {
+  return `draftspace_vastu_reports_${projectId}`;
+}
+
+function loadSavedReports(projectId: string): SavedVastuReportEntry[] {
+  try {
+    const raw = localStorage.getItem(getReportsStorageKey(projectId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistSavedReports(
+  projectId: string,
+  entries: SavedVastuReportEntry[]
+): void {
+  try {
+    localStorage.setItem(
+      getReportsStorageKey(projectId),
+      JSON.stringify(entries)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function badgeClasses(status: VastuStatus): string {
   if (status === 'ideal')
@@ -58,14 +105,34 @@ export const VastuInfoPanel: React.FC<{
   mode?: 'inline' | 'popover';
   onClose?: () => void;
 }> = ({ room, project, mode = 'inline', onClose }) => {
+  const navigate = useNavigate();
   const [lang, setLang] = useState<VastuLanguage>('en');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [aiResult, setAiResult] = useState<AiVastuConsultResponse | null>(null);
+  const [savedReports, setSavedReports] = useState<SavedVastuReportEntry[]>(() =>
+    loadSavedReports(project.id)
+  );
+  const [showSaved, setShowSaved] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const [applyingCopy, setApplyingCopy] = useState(false);
+  const [copyOutcome, setCopyOutcome] = useState<{
+    newProjectId: string;
+    newProjectName: string;
+    beforeScore: number;
+    afterScore: number;
+    changes: VastuFixChange[];
+  } | null>(null);
 
   const report = useMemo(
     () => buildRoomVastuReport(room, project),
     [room, project]
+  );
+
+  // Preview whether safe deterministic fixes exist for this room
+  const fixPreview = useMemo(
+    () => applyDeterministicVastuFixesOnCopy(project, room.id),
+    [project, room.id]
   );
 
   const houseRoomsContext = useMemo(
@@ -95,10 +162,12 @@ export const VastuInfoPanel: React.FC<{
     if (cached) {
       setAiResult(cached);
       setError(null);
+      setJustSaved(false);
       return;
     }
     setLoading(true);
     setError(null);
+    setJustSaved(false);
     try {
       const resp = await aiApi.consultVastu({
         roomReport: {
@@ -138,6 +207,68 @@ export const VastuInfoPanel: React.FC<{
     }
   }
 
+  function handleSaveReport() {
+    if (!activeAi) return;
+    const entry: SavedVastuReportEntry = {
+      id: `vr-${Date.now()}`,
+      savedAt: new Date().toLocaleString(),
+      roomId: room.id,
+      roomName: room.name,
+      compassZone: report.compassZone,
+      plotFacingLabel: report.plotFacingLabel,
+      language: lang,
+      result: activeAi,
+    };
+    const next = [entry, ...savedReports].slice(0, 25);
+    setSavedReports(next);
+    persistSavedReports(project.id, next);
+    setJustSaved(true);
+  }
+
+  function handleDeleteSaved(id: string) {
+    const next = savedReports.filter((r) => r.id !== id);
+    setSavedReports(next);
+    persistSavedReports(project.id, next);
+  }
+
+  async function handleApplyFixesOnCopy() {
+    if (fixPreview.changes.length === 0) return;
+    setApplyingCopy(true);
+    setError(null);
+    try {
+      const fixed = fixPreview.fixedProject;
+      const created = await projectsApi.create({
+        name: fixed.name,
+        config: fixed.config,
+        walls: fixed.walls,
+        openings: fixed.openings,
+        rooms: fixed.rooms,
+        furniture: fixed.furniture,
+        pillars: fixed.pillars,
+        underlay: fixed.underlay,
+        mepItems: fixed.mepItems,
+        mepRuns: fixed.mepRuns,
+        floors: fixed.floors,
+        activeFloorIndex: fixed.activeFloorIndex,
+      });
+      setCopyOutcome({
+        newProjectId: created.project.id,
+        newProjectName: created.project.name,
+        beforeScore: fixPreview.beforeScore,
+        afterScore: fixPreview.afterScore,
+        changes: fixPreview.changes,
+      });
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Could not create Vastu copy project.'
+      );
+    } finally {
+      setApplyingCopy(false);
+    }
+  }
+
   return (
     <div
       data-vastu-popover={mode === 'popover' ? 'true' : undefined}
@@ -147,7 +278,7 @@ export const VastuInfoPanel: React.FC<{
       onCopy={(e) => e.stopPropagation()}
       className={
         mode === 'popover'
-          ? 'select-text w-[360px] max-h-[72vh] overflow-y-auto overscroll-contain rounded-2xl border-2 border-slate-300 bg-white p-4 shadow-2xl text-slate-900'
+          ? 'select-text w-[368px] max-h-[74vh] overflow-y-auto overscroll-contain rounded-2xl border-2 border-slate-300 bg-white p-4 shadow-2xl text-slate-900'
           : 'select-text rounded-xl border border-slate-300 bg-white p-3.5 text-slate-900'
       }
       onClick={(e) => e.stopPropagation()}
@@ -184,6 +315,7 @@ export const VastuInfoPanel: React.FC<{
               const next: VastuLanguage = lang === 'en' ? 'hinglish' : 'en';
               setLang(next);
               setAiResult(null);
+              setJustSaved(false);
             }}
             className="rounded-md border border-slate-400 bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-900 hover:bg-slate-200 cursor-pointer"
             title="Switch between English & Hinglish"
@@ -202,6 +334,54 @@ export const VastuInfoPanel: React.FC<{
           )}
         </div>
       </div>
+
+      {/* Saved Reports Toggle */}
+      {savedReports.length > 0 && (
+        <div className="mt-2">
+          <button
+            type="button"
+            onClick={() => setShowSaved((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-900 hover:bg-slate-200 cursor-pointer"
+          >
+            <History className="h-3.5 w-3.5" />
+            Saved Reports ({savedReports.length})
+          </button>
+        </div>
+      )}
+
+      {showSaved && savedReports.length > 0 && (
+        <div className="mt-2 space-y-1.5 rounded-xl border border-slate-300 bg-slate-50 p-2.5">
+          {savedReports.map((entry) => (
+            <div
+              key={entry.id}
+              className="flex items-start justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setAiResult(entry.result);
+                  setLang(entry.language);
+                  setShowSaved(false);
+                }}
+                className="min-w-0 flex-1 text-left cursor-pointer"
+              >
+                <div className="font-bold text-slate-950 truncate">
+                  {entry.roomName} · {entry.compassZone} ({entry.result.score}/100)
+                </div>
+                <div className="text-[11px] text-slate-600">{entry.savedAt}</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteSaved(entry.id)}
+                className="rounded p-1 text-slate-500 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                title="Delete saved report"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Summary */}
       <p className="mt-2.5 text-xs font-medium leading-relaxed text-slate-800">
@@ -235,6 +415,72 @@ export const VastuInfoPanel: React.FC<{
           </div>
         ))}
       </div>
+
+      {/* Safe-Copy Deterministic Auto-Fix Button */}
+      {fixPreview.changes.length > 0 && (
+        <div className="mt-3 rounded-xl border border-emerald-300 bg-emerald-50 p-2.5">
+          <div className="text-[11px] font-bold text-emerald-950">
+            {lang === 'en'
+              ? `${fixPreview.changes.length} safe orientation fix(es) available`
+              : `${fixPreview.changes.length} safe rotation fix available`}
+          </div>
+          <p className="mt-0.5 text-[11px] text-emerald-900">
+            {lang === 'en'
+              ? `Creates a separate copy (your original stays untouched). Score: ${fixPreview.beforeScore} → ${fixPreview.afterScore}/100.`
+              : `Original plan safe rahega — alag copy banegi. Score: ${fixPreview.beforeScore} → ${fixPreview.afterScore}/100.`}
+          </p>
+          <button
+            type="button"
+            onClick={handleApplyFixesOnCopy}
+            disabled={applyingCopy}
+            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
+          >
+            {applyingCopy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <CopyPlus className="h-3.5 w-3.5" />
+            )}
+            {lang === 'en'
+              ? 'Apply Fixes on Safe Copy'
+              : 'Safe Copy par Apply Karein'}
+          </button>
+        </div>
+      )}
+
+      {copyOutcome && (
+        <div className="mt-2.5 rounded-xl border-2 border-emerald-400 bg-white p-3 text-xs">
+          <div className="font-bold text-emerald-900">
+            Created: {copyOutcome.newProjectName}
+          </div>
+          <div className="mt-0.5 font-semibold text-slate-800">
+            Score: {copyOutcome.beforeScore}/100 → {copyOutcome.afterScore}/100
+          </div>
+          <ul className="mt-1.5 list-disc pl-4 space-y-0.5 text-[11px] text-slate-800">
+            {copyOutcome.changes.map((c) => (
+              <li key={c.itemId}>
+                <strong>{c.itemName}:</strong> {c.fromDesc} → {c.toDesc}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              onClick={() => navigate(`/studio/${copyOutcome.newProjectId}`)}
+              className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-800 cursor-pointer"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Open Vastu Copy
+            </button>
+            <button
+              type="button"
+              onClick={() => setCopyOutcome(null)}
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100 cursor-pointer"
+            >
+              Keep Original
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Ideal Room Checklist */}
       <div className="mt-3 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5">
@@ -290,14 +536,34 @@ export const VastuInfoPanel: React.FC<{
 
         {activeAi && (
           <div className="mt-3 space-y-2.5 rounded-xl border-2 border-amber-400 bg-amber-50 p-3 text-xs">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-amber-950">
                 <Sparkles className="h-3.5 w-3.5" />
                 AI Vastu Guru
               </span>
-              <span className="text-[10px] font-bold text-amber-900 uppercase">
-                {activeAi.usedProvider}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-bold text-amber-900 uppercase">
+                  {activeAi.usedProvider}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSaveReport}
+                  className="inline-flex items-center gap-1 rounded-md border border-amber-500 bg-white px-2 py-0.5 text-[11px] font-bold text-amber-950 hover:bg-amber-100 cursor-pointer"
+                  title="Save this AI Vastu report so you never lose it"
+                >
+                  {justSaved ? (
+                    <>
+                      <BookmarkCheck className="h-3.5 w-3.5 text-emerald-700" />
+                      Saved
+                    </>
+                  ) : (
+                    <>
+                      <Bookmark className="h-3.5 w-3.5" />
+                      Save
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
             <p className="text-xs font-medium leading-relaxed text-slate-900">
               {activeAi.summary}
