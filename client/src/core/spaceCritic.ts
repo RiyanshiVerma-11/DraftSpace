@@ -286,6 +286,66 @@ export function analyzeSpaceErgonomics(
     }
   }
 
+  // 6. Check Room Proportions: Oversized Bathrooms, Cramped Bedrooms, Boxed Center Space
+  const bedrooms = rooms.filter((r) => r.type === 'bedroom');
+  const maxBedArea = bedrooms.reduce((m, r) => Math.max(m, r.areaSqMm), 0);
+
+  for (const room of rooms) {
+    if (
+      room.type === 'bathroom' &&
+      (room.areaSqMm > 8_500_000 ||
+        (maxBedArea > 0 && room.areaSqMm > maxBedArea * 0.8))
+    ) {
+      const sqm = (room.areaSqMm / 1_000_000).toFixed(1);
+      issues.push({
+        id: `bigbath-${room.id}`,
+        severity: 'warning',
+        category: 'Ergonomics',
+        title: `Oversized bathroom: ${room.name} (${sqm} m²)`,
+        description: `Standard residential bathrooms are compact (~3.5–5.5 m², ~1.6m × 2.4m); this space currently consumes nearly as much area as a bedroom.`,
+        fixSuggestion:
+          'Shrink bathroom partitions to ~1.8m × 2.4m to open up central hall or bedroom area.',
+        target: { kind: 'room', id: room.id },
+      });
+    }
+
+    if (room.type === 'bedroom' && room.areaSqMm > 500_000 && room.areaSqMm < 7_500_000) {
+      const sqm = (room.areaSqMm / 1_000_000).toFixed(1);
+      issues.push({
+        id: `smallbed-${room.id}`,
+        severity: 'warning',
+        category: 'Ergonomics',
+        title: `Cramped bedroom: ${room.name} (${sqm} m²)`,
+        description: `${room.name} is below comfortable bedroom standards (~9+ m²).`,
+        fixSuggestion:
+          'Increase plot length or move adjacent partitions outward so bed clearance stays >= 75 cm.',
+        target: { kind: 'room', id: room.id },
+      });
+    }
+  }
+
+  const totalRoomArea = rooms.reduce((s, r) => s + r.areaSqMm, 0);
+  const largestOpenCommon = rooms
+    .filter((r) => r.type === 'living' || r.type === 'dining' || r.type === 'hallway')
+    .reduce((m, r) => Math.max(m, r.areaSqMm), 0);
+  if (
+    rooms.length >= 4 &&
+    totalRoomArea > 40_000_000 &&
+    largestOpenCommon > 0 &&
+    largestOpenCommon < totalRoomArea * 0.16
+  ) {
+    issues.push({
+      id: 'boxed-center-hall',
+      severity: 'tip',
+      category: 'Circulation',
+      title: 'Limited open central living / dining hall',
+      description:
+        'Partition walls break the floor into small compartments without an open central family lobby.',
+      fixSuggestion:
+        'Convert kitchen or dining partitions into a Virtual Divider (Open Zone) or remove extra inner walls.',
+    });
+  }
+
   const criticalCount = issues.filter((i) => i.severity === 'critical').length;
   const warningCount = issues.filter((i) => i.severity === 'warning').length;
   const tipCount = issues.filter((i) => i.severity === 'tip').length;

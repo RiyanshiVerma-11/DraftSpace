@@ -124,16 +124,19 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
             enrichedPrompt,
             project.config
           );
-          const roomHints = (remote.spec.rooms ?? []).map((r) => ({
-            x:
-              (Number(r.xRatio) || 0.5) *
-              (compiled.config.breadthMm ?? project.config.breadthMm),
-            y:
-              (Number(r.yRatio) || 0.5) *
-              (compiled.config.lengthMm ?? project.config.lengthMm),
-            name: r.name,
-            type: r.type as RoomType,
-          }));
+          const roomHints =
+            compiled.roomHints && compiled.roomHints.length > 0
+              ? compiled.roomHints
+              : (remote.spec.rooms ?? []).map((r) => ({
+                  x:
+                    (Number(r.xRatio) || 0.5) *
+                    (compiled.config.breadthMm ?? project.config.breadthMm),
+                  y:
+                    (Number(r.yRatio) || 0.5) *
+                    (compiled.config.lengthMm ?? project.config.lengthMm),
+                  name: r.name,
+                  type: r.type as RoomType,
+                }));
           applyGeneratedFloorPlan({
             config: compiled.config,
             walls: compiled.walls,

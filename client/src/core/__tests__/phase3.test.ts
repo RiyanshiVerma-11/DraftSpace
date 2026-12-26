@@ -390,4 +390,140 @@ describe('Phase 3: Rooms, BOQ Costs, AI Studio & Trace', () => {
     expect(gen.roomHints?.some((r) => r.name.includes('Drawing'))).toBe(true);
     expect(gen.roomHints?.some((r) => r.name.includes('Master'))).toBe(true);
   });
+
+  it('keeps bathrooms compact (<= 6.5 sq m), leaves open central hall, and supports length auto-extension', () => {
+    const gen = generateFloorPlanFromPrompt(
+      '7x17 m East-facing plot. Rooms required: 2 bedrooms (2BHK), 1 drawing/living room, 2 bathrooms. Includes: 1 open kitchen, front car parking, dedicated dining area, keep an open spacious central family/dining hall.'
+    );
+    const rooms = detectRooms(gen.walls, []);
+    for (const r of rooms) {
+      let best = null as (typeof gen.roomHints extends Array<infer U> | undefined ? U : never) | null;
+      let bestD = Infinity;
+      for (const h of gen.roomHints ?? []) {
+        const d = Math.hypot(r.center.x - h.x, r.center.y - h.y);
+        if (d < bestD) {
+          bestD = d;
+          best = h;
+        }
+      }
+      if (best && bestD < 8000) {
+        r.name = best.name;
+        r.type = best.type;
+      }
+    }
+
+    const baths = rooms.filter((r) => r.type === 'bathroom');
+    const beds = rooms.filter((r) => r.type === 'bedroom');
+    const commonSpaces = rooms.filter(
+      (r) => r.type === 'dining' || r.type === 'living' || r.type === 'hallway'
+    );
+    expect(baths.length).toBeGreaterThanOrEqual(2);
+    expect(beds.length).toBeGreaterThanOrEqual(2);
+
+    const maxBathSqM = Math.max(...baths.map((b) => b.areaSqMm / 1_000_000));
+    const minBedSqM = Math.min(...beds.map((b) => b.areaSqMm / 1_000_000));
+    const maxCommonSqM = Math.max(
+      ...commonSpaces.map((c) => c.areaSqMm / 1_000_000)
+    );
+    expect(maxBathSqM).toBeGreaterThan(2.5);
+    expect(maxBathSqM).toBeLessThan(6.5);
+    expect(minBedSqM).toBeGreaterThan(maxBathSqM);
+    expect(maxCommonSqM).toBeGreaterThanOrEqual(14);
+
+    // Tight 7x10m 2BHK with auto-extend adjusts plot length gracefully
+    const tight = generateFloorPlanFromPrompt(
+      '7x10 m East-facing plot, 2BHK with 2 bathrooms, car parking, you may extend plot length if tight'
+    );
+    expect(tight.parsed.autoExtendLength).toBe(true);
+    expect(tight.config.lengthMm!).toBeGreaterThan(toMm(10, 'm'));
+
+    // Quality gate in compileAiLayoutSpec rejects LLM 16.6 sq m bathroom grid & uses compact layout
+    const guarded = compileAiLayoutSpec(
+      {
+        name: 'Bad LLM Checkerboard',
+        unit: 'm',
+        breadthVal: 7,
+        lengthVal: 17,
+        facing: 'east',
+        splits: [
+          { axis: 'v', posRatio: 0.5, startRatio: 0, endRatio: 1, role: 'interior' },
+          { axis: 'h', posRatio: 0.24, startRatio: 0, endRatio: 1, role: 'interior' },
+          { axis: 'h', posRatio: 0.53, startRatio: 0, endRatio: 1, role: 'interior' },
+          { axis: 'h', posRatio: 0.72, startRatio: 0, endRatio: 1, role: 'interior' },
+        ],
+        rooms: [
+          { name: 'Master Bedroom', type: 'bedroom', xRatio: 0.25, yRatio: 0.12 },
+          { name: 'Bedroom 2', type: 'bedroom', xRatio: 0.75, yRatio: 0.12 },
+          { name: 'Bathroom 1', type: 'bathroom', xRatio: 0.25, yRatio: 0.38 },
+          { name: 'Bathroom 2', type: 'bathroom', xRatio: 0.75, yRatio: 0.38 },
+          { name: 'Kitchen', type: 'kitchen', xRatio: 0.25, yRatio: 0.62 },
+          { name: 'Dining', type: 'dining', xRatio: 0.75, yRatio: 0.62 },
+          { name: 'Living Room', type: 'living', xRatio: 0.25, yRatio: 0.86 },
+          { name: 'Parking', type: 'garage', xRatio: 0.75, yRatio: 0.86 },
+        ],
+        furniture: [],
+      },
+      '7x17 m East-facing plot, 2BHK with 2 bathrooms, open kitchen, car parking'
+    );
+    expect(guarded.roomHints?.some((r) => r.name.includes('Central'))).toBe(true);
+    const guardedRooms = detectRooms(guarded.walls, []);
+    expect(guarded.roomHints).toBeDefined();
+    expect(guardedRooms.length).toBeGreaterThanOrEqual(5);
+
+    // Space critic catches an oversized 16.6 sq m bathroom explicitly
+    const badCfg = getDefaultConfigForUnit('m');
+    badCfg.breadthMm = 7000;
+    badCfg.lengthMm = 17000;
+    let badWalls = generateBoundaryWalls(badCfg, 'bw');
+    badWalls = addWallWithMerge(badWalls, {
+      id: 'bad-h1',
+      start: { x: 0, y: 4000 },
+      end: { x: 7000, y: 4000 },
+      thicknessMm: 115,
+      heightMm: 3000,
+      role: 'interior',
+      alignment: 'center',
+    });
+    badWalls = addWallWithMerge(badWalls, {
+      id: 'bad-h2',
+      start: { x: 0, y: 9000 },
+      end: { x: 7000, y: 9000 },
+      thicknessMm: 115,
+      heightMm: 3000,
+      role: 'interior',
+      alignment: 'center',
+    });
+    badWalls = addWallWithMerge(badWalls, {
+      id: 'bad-v',
+      start: { x: 3500, y: 0 },
+      end: { x: 3500, y: 17000 },
+      thicknessMm: 115,
+      heightMm: 3000,
+      role: 'interior',
+      alignment: 'center',
+    });
+    const rawRooms = detectRooms(badWalls, []);
+    for (const r of rawRooms) {
+      if (r.center.y < 4000) {
+        r.name = 'Bedroom';
+        r.type = 'bedroom';
+      } else if (r.center.y < 9000) {
+        r.name = 'Oversized Bath';
+        r.type = 'bathroom';
+      }
+    }
+    const badProj: FloorPlanProject = {
+      id: 'bad-bath',
+      name: 'Oversized Bath Test',
+      config: badCfg,
+      walls: badWalls,
+      openings: [],
+      rooms: rawRooms,
+      furniture: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const badAudit = analyzeSpaceErgonomics(badProj);
+    expect(badAudit.issues.some((i) => i.id.startsWith('bigbath-'))).toBe(true);
+  });
 });

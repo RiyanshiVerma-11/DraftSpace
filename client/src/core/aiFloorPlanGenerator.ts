@@ -1,6 +1,6 @@
 import { FURNITURE_CATALOG, OPENING_CATALOG } from './furnitureCatalog.ts';
 import { addWallWithMerge } from './wallOps.ts';
-import { generateBoundaryWalls, getPlotOuterVertices } from './plotGenerator.ts';
+import { generateBoundaryWalls } from './plotGenerator.ts';
 import { detectRooms, getRoomFill } from './roomDetector.ts';
 import { fromMm, roundForUnit, toMm } from './units.ts';
 import { createWallId } from './shapes.ts';
@@ -34,6 +34,8 @@ export interface ParsedFloorPlanPrompt {
   balcony: boolean;
   staircase: boolean;
   vastuPriority: boolean;
+  openCenterHall: boolean;
+  autoExtendLength: boolean;
 }
 
 export interface AiRoomHint {
@@ -70,6 +72,8 @@ export interface AiFloorPlanBrief {
   balcony: boolean;
   staircase: boolean;
   vastuPriority: boolean;
+  openCenterHall: boolean;
+  autoExtendLength: boolean;
   notes: string;
 }
 
@@ -108,6 +112,8 @@ export function createDefaultAiBrief(
     balcony: false,
     staircase: false,
     vastuPriority: true,
+    openCenterHall: true,
+    autoExtendLength: true,
     notes: '',
   };
 }
@@ -136,6 +142,8 @@ export function briefFromPrompt(
     balcony: p.balcony,
     staircase: p.staircase,
     vastuPriority: p.vastuPriority,
+    openCenterHall: p.openCenterHall,
+    autoExtendLength: p.autoExtendLength,
     notes: '',
   };
 }
@@ -156,6 +164,18 @@ export function buildDetailedAiPrompt(brief: AiFloorPlanBrief): string {
   if (brief.balcony) extras.push('balcony / veranda');
   if (brief.staircase) extras.push('interior staircase (duplex ready)');
   if (brief.vastuPriority) extras.push('follow Vastu quadrant principles');
+  if (brief.openCenterHall) {
+    extras.push(
+      'keep an open spacious central family/dining hall (compact side bathrooms <= 5 sq m, avoid cramped center walls)'
+    );
+  } else {
+    extras.push('partitioned central rooms');
+  }
+  if (brief.autoExtendLength) {
+    extras.push(
+      'you may extend plot length (+10% to +25%) if tight for comfortable room & open hall sizes'
+    );
+  }
 
   const lines = [
     `${brief.breadthVal}x${brief.lengthVal} ${brief.unit} ${brief.facing}-facing plot.`,
@@ -242,6 +262,14 @@ export function parseFloorPlanPrompt(
   const balcony = /\bbalcony\b|\bveranda\b|\bdeck\b/.test(lower);
   const staircase = /\bstair(?:s|case)?\b|\bduplex\b/.test(lower);
   const vastuPriority = /\bvastu\b/.test(lower);
+  const openCenterHall =
+    !/\b(?:partitioned\s*central|closed\s*corridor|no\s*open\s*hall|small\s*middle\s*boxes)\b/.test(
+      lower
+    );
+  const autoExtendLength =
+    /\b(?:may\s*extend|auto-?extend|extend\s*(?:plot\s*)?length|adjust\s*length|increase\s*length|expand\s*length)\b/.test(
+      lower
+    );
 
   return {
     breadthMm,
@@ -260,6 +288,8 @@ export function parseFloorPlanPrompt(
     balcony,
     staircase,
     vastuPriority,
+    openCenterHall,
+    autoExtendLength,
   };
 }
 
@@ -297,13 +327,15 @@ function addOpeningOnWall(
   wall: WallSegment | undefined,
   type: OpeningType,
   targetWorldPt: Point2D,
-  defaultDoorHeightMm: number
+  defaultDoorHeightMm: number,
+  customWidthMm?: number
 ): void {
   if (!wall) return;
   const len = dist(wall.start, wall.end);
   const entry = OPENING_CATALOG.find((o) => o.type === type) ?? OPENING_CATALOG[0];
-  const widthMm = Math.min(entry.widthMm, Math.max(550, len - 240));
-  if (len < widthMm + 160) return;
+  const desiredWidth = customWidthMm ?? entry.widthMm;
+  const widthMm = Math.min(desiredWidth, Math.max(550, len - 220));
+  if (len < widthMm + 140) return;
 
   const dx = wall.end.x - wall.start.x;
   const dy = wall.end.y - wall.start.y;
@@ -311,7 +343,7 @@ function addOpeningOnWall(
     ((targetWorldPt.x - wall.start.x) * dx +
       (targetWorldPt.y - wall.start.y) * dy) /
     (len * len);
-  const halfRatio = (widthMm / 2 + 90) / len;
+  const halfRatio = (widthMm / 2 + 80) / len;
   const offsetRatio = Math.max(halfRatio, Math.min(1 - halfRatio, tRaw));
   const isDoor = !type.startsWith('window');
 
@@ -328,6 +360,13 @@ function addOpeningOnWall(
   });
 }
 
+function roundExtendedLengthMm(minMm: number, unit: UnitType): number {
+  const val = fromMm(minMm, unit);
+  if (unit === 'm') return Math.round(toMm(Math.ceil(val * 2) / 2, 'm'));
+  if (unit === 'ft') return Math.round(toMm(Math.ceil(val), 'ft'));
+  return Math.ceil(minMm / 100) * 100;
+}
+
 /**
  * Deterministically compiles a natural-language architectural brief into an
  * inward-bounded DraftSpace floor plan with rooms, doors, windows, and furniture.
@@ -336,9 +375,24 @@ export function generateFloorPlanFromPrompt(
   prompt: string,
   baseConfig?: Partial<ProjectConfig>
 ): GeneratedFloorPlanResult {
-  const parsed = parseFloorPlanPrompt(prompt, baseConfig);
-  const W = parsed.breadthMm;
-  const L = parsed.lengthMm;
+  const parsedRaw = parseFloorPlanPrompt(prompt, baseConfig);
+  const W = parsedRaw.breadthMm;
+  const minComfortLengthMm =
+    (parsedRaw.carParking ? 4200 : 3500) +
+    (parsedRaw.bhk >= 3 && W < 9000
+      ? 6400
+      : parsedRaw.openCenterHall
+        ? 5000
+        : 3900) +
+    (parsedRaw.bhk >= 1 ? 3500 : 3000);
+
+  let L = parsedRaw.lengthMm;
+  let wasExtended = false;
+  if (parsedRaw.autoExtendLength && L < minComfortLengthMm) {
+    L = roundExtendedLengthMm(minComfortLengthMm, parsedRaw.unit);
+    wasExtended = L > parsedRaw.lengthMm;
+  }
+  const parsed: ParsedFloorPlanPrompt = { ...parsedRaw, lengthMm: L };
   const bw = baseConfig?.boundaryWallWidthMm ?? 230;
   const iw = baseConfig?.innerWallWidthMm ?? 115;
   const wallH = baseConfig?.defaultWallHeightMm ?? 3000;
@@ -367,8 +421,6 @@ export function generateFloorPlanFromPrompt(
   };
 
   let walls = generateBoundaryWalls(nextConfig, 'ai-bw');
-  const outer = getPlotOuterVertices(nextConfig);
-  void outer;
 
   const pushWall = (
     p1: Point2D,
@@ -386,23 +438,41 @@ export function generateFloorPlanFromPrompt(
     });
   };
 
-  // Horizontal structural bands from rear (y=0) to front road (y=L):
+  // Horizontal structural zones from rear (y=0) to front road (y=L):
   // Band C (Rear): Main Bedrooms / Master Suite
-  // Band B (Middle): Dining + Kitchen + Second Bath / Hallway / Bedroom 2-3
-  // Band A (Front near y=L): Living Hall + optional Car Parking Porch
-  const frontDepth = parsed.carParking
-    ? Math.max(3800, Math.min(L * 0.38, 5200))
-    : Math.max(3400, L * 0.34);
+  // Band B (Middle): Compact Service Wing (Baths <= 5 sq m + Kitchen) + WIDE Open Central Hall
+  // Band A (Front near y=L): Drawing / Living Room + optional Car Parking Porch
+  const frontDepth =
+    L >= 15000
+      ? parsed.carParking
+        ? Math.round(Math.min(4800, Math.max(4100, L * 0.27)))
+        : Math.round(Math.min(4400, Math.max(3600, L * 0.26)))
+      : parsed.carParking
+        ? Math.round(Math.max(3800, Math.min(L * 0.34, 4600)))
+        : Math.round(Math.max(3300, Math.min(L * 0.32, 4100)));
   const yFrontSplit = Math.round(L - frontDepth);
-  const yRearSplit = parsed.bhk >= 2 ? Math.round(L * 0.34) : Math.round(L * 0.38);
+  const yRearSplit =
+    parsed.bhk === 1
+      ? Math.round(Math.min(4200, Math.max(3300, L * 0.34)))
+      : L >= 14500
+        ? Math.round(Math.max(3600, Math.min(4350, L * 0.255)))
+        : Math.round(Math.max(3200, Math.min(4000, L * 0.31)));
 
-  const openings: Opening[] = [];
   const furniture: FurnitureItem[] = [];
   const roomHints: AiRoomHint[] = [];
+  const intentionalDoors: Array<{
+    axis: 'h' | 'v';
+    coord: number;
+    minSpan: number;
+    maxSpan: number;
+    target: Point2D;
+    widthMm?: number;
+  }> = [];
+  const bathVentHints: Array<{ x: number; y: number; side: 'left' | 'right' }> = [];
 
   // 1) Front Zone (Drawing / Living + optional Car Parking at front-right)
   const parkingW = parsed.carParking
-    ? Math.max(2700, Math.min(W * 0.38, 3600))
+    ? Math.round(Math.max(2650, Math.min(W * 0.42, 3400)))
     : 0;
   const xPark = parsed.carParking ? Math.round(W - parkingW) : W;
   const livingCx = xPark / 2;
@@ -423,134 +493,511 @@ export function generateFloorPlanFromPrompt(
     });
   }
 
-  pushWall({ x: 0, y: yFrontSplit }, { x: W, y: yFrontSplit });
+  // Service wing width along left edge (shared by compact baths & kitchen so walls stay crisp)
+  const serviceW = Math.round(
+    Math.max(1950, Math.min(parsed.bhk === 1 ? 2250 : 2450, W * 0.32))
+  );
+
+  // Front partition: kitchen backing wall stays solid (0..serviceW), center hall opening
+  // into Drawing Room uses open divider when openCenterHall is active, and parking wall is solid!
+  if (parsed.bhk >= 2 && parsed.openCenterHall && xPark > serviceW + 1000) {
+    pushWall({ x: 0, y: yFrontSplit }, { x: serviceW, y: yFrontSplit }, 'interior');
+    pushWall({ x: serviceW, y: yFrontSplit }, { x: xPark, y: yFrontSplit }, 'divider');
+    if (parsed.carParking) {
+      pushWall({ x: xPark, y: yFrontSplit }, { x: W, y: yFrontSplit }, 'interior');
+    }
+  } else {
+    pushWall({ x: 0, y: yFrontSplit }, { x: W, y: yFrontSplit }, 'interior');
+    if (parsed.bhk === 1 || !parsed.openCenterHall) {
+      intentionalDoors.push({
+        axis: 'h',
+        coord: yFrontSplit,
+        minSpan: serviceW,
+        maxSpan: xPark,
+        target: { x: livingCx, y: yFrontSplit },
+      });
+    }
+  }
   if (parsed.carParking) {
-    pushWall({ x: xPark, y: yFrontSplit }, { x: xPark, y: L });
+    pushWall({ x: xPark, y: yFrontSplit }, { x: xPark, y: L }, 'interior');
+    // Internal entry door from Car Parking porch into Drawing Room
+    if (frontDepth >= 3400) {
+      intentionalDoors.push({
+        axis: 'v',
+        coord: xPark,
+        minSpan: yFrontSplit,
+        maxSpan: L,
+        target: { x: xPark, y: yFrontSplit + frontDepth * 0.32 },
+        widthMm: 850,
+      });
+    }
   }
 
-  // Living Furniture
-  const sofa = makeCatalogFurn('sofa-3seat', livingCx - 150, livingCy + 350, 180);
-  if (sofa && xPark > 3200) furniture.push(sofa);
-  const coffee = makeCatalogFurn('coffee-table', livingCx - 150, livingCy - 550, 0);
-  if (coffee && xPark > 3200) furniture.push(coffee);
-  const tv = makeCatalogFurn('tv-console', livingCx - 150, yFrontSplit + 420, 0);
-  if (tv && frontDepth > 3200) furniture.push(tv);
+  // Front Living / Drawing Furniture (centered comfortably away from divider/front door)
+  if (xPark >= 3200) {
+    const sofa = makeCatalogFurn('sofa-3seat', livingCx - 100, livingCy + 350, 180);
+    if (sofa) furniture.push(sofa);
+    const coffee = makeCatalogFurn('coffee-table', livingCx - 100, livingCy - 450, 0);
+    if (coffee) furniture.push(coffee);
+  }
+  if (frontDepth >= 3400 && xPark >= 3200) {
+    const tv = makeCatalogFurn('tv-console', bw + 420, livingCy, 90);
+    if (tv) furniture.push(tv);
+  }
 
-  // 2) Kitchen & Dining / Middle Band (between yRearSplit and yFrontSplit)
-  const kitchenW = Math.max(2400, Math.min(W * 0.36, 3600));
-  const xKit = Math.round(kitchenW);
   const midHeight = yFrontSplit - yRearSplit;
 
   if (parsed.bhk === 1) {
-    // 1BHK: Rear split into Bedroom (left 65%) + Bathroom (right 35%),
-    // Mid-Front split into Living (left) + Open/Closed Kitchen (right)
-    const xBed = Math.round(W * 0.66);
-    pushWall({ x: xBed, y: 0 }, { x: xBed, y: yFrontSplit });
+    // 1BHK: Rear split into Spacious Bedroom 1 + Compact Bathroom (~4 sq m) + Study/Dressing nook
+    const bathW = Math.round(Math.max(1850, Math.min(2200, W * 0.3)));
+    const xBed = W - bathW;
+    const bathH = Math.round(Math.min(2300, Math.max(1850, yRearSplit * 0.56)));
 
-    // Kitchen partition inside Mid-Right or Front-Right
-    const xKitFront = Math.round(W * 0.62);
-    pushWall(
-      { x: xKitFront, y: yFrontSplit },
-      { x: xKitFront, y: L },
-      parsed.openKitchen ? 'divider' : 'interior'
-    );
+    pushWall({ x: 0, y: yRearSplit }, { x: W, y: yRearSplit });
+    pushWall({ x: xBed, y: 0 }, { x: xBed, y: yRearSplit });
+    if (yRearSplit - bathH >= 1300) {
+      pushWall({ x: xBed, y: bathH }, { x: W, y: bathH });
+      intentionalDoors.push({
+        axis: 'v',
+        coord: xBed,
+        minSpan: 0,
+        maxSpan: bathH,
+        target: { x: xBed, y: bathH / 2 },
+        widthMm: 762,
+      });
+      roomHints.push({
+        x: xBed + bathW / 2,
+        y: bathH / 2,
+        name: 'Bathroom 1',
+        type: 'bathroom',
+      });
+      roomHints.push({
+        x: xBed + bathW / 2,
+        y: (bathH + yRearSplit) / 2,
+        name: 'Dressing / Utility',
+        type: 'hallway',
+      });
+    } else {
+      intentionalDoors.push({
+        axis: 'v',
+        coord: xBed,
+        minSpan: 0,
+        maxSpan: yRearSplit,
+        target: { x: xBed, y: yRearSplit * 0.45 },
+        widthMm: 762,
+      });
+      roomHints.push({
+        x: xBed + bathW / 2,
+        y: yRearSplit / 2,
+        name: 'Bathroom 1',
+        type: 'bathroom',
+      });
+    }
+    bathVentHints.push({ x: W, y: bathH / 2, side: 'right' });
 
-    const bed1 = makeCatalogFurn('bed-queen', xBed / 2, yFrontSplit / 2, 0);
+    // Door from middle hall into Bedroom 1
+    intentionalDoors.push({
+      axis: 'h',
+      coord: yRearSplit,
+      minSpan: 0,
+      maxSpan: xBed,
+      target: { x: xBed * 0.58, y: yRearSplit },
+    });
+
+    // Kitchen along left mid wing opening right into Dining / Family Hall
+    if (midHeight >= 2600 && parsed.kitchens > 0) {
+      pushWall(
+        { x: serviceW, y: yRearSplit },
+        { x: serviceW, y: yFrontSplit },
+        parsed.openKitchen ? 'divider' : 'interior'
+      );
+      if (!parsed.openKitchen) {
+        intentionalDoors.push({
+          axis: 'v',
+          coord: serviceW,
+          minSpan: yRearSplit,
+          maxSpan: yFrontSplit,
+          target: { x: serviceW, y: yRearSplit + midHeight / 2 },
+        });
+      }
+      roomHints.push({
+        x: serviceW / 2,
+        y: yRearSplit + midHeight / 2,
+        name: parsed.openKitchen ? 'Open Kitchen' : 'Kitchen',
+        type: 'kitchen',
+      });
+      roomHints.push({
+        x: (serviceW + W) / 2,
+        y: yRearSplit + midHeight / 2,
+        name: parsed.diningArea ? 'Dining & Family Hall' : 'Family Hall',
+        type: 'dining',
+      });
+
+      const counter = makeCatalogFurn(
+        'kitchen-counter',
+        bw + 340,
+        yRearSplit + midHeight * 0.48,
+        90
+      );
+      if (counter && midHeight >= 2700) furniture.push(counter);
+      const dining = makeCatalogFurn(
+        'dining-4',
+        serviceW + (W - serviceW) * 0.52,
+        yRearSplit + midHeight * 0.5,
+        0
+      );
+      if (dining && W - serviceW >= 2400) furniture.push(dining);
+    }
+
+    const bed1 = makeCatalogFurn('bed-queen', xBed * 0.46, 1280, 0);
     if (bed1) furniture.push(bed1);
-    const ward1 = makeCatalogFurn('wardrobe', bw + 420, yFrontSplit - 550, 0);
-    if (ward1 && xBed > 2800) furniture.push(ward1);
+    const ward1 = makeCatalogFurn('wardrobe', bw + 400, yRearSplit - 1050, 90);
+    if (ward1 && yRearSplit >= 3400) furniture.push(ward1);
 
-    const toilet = makeCatalogFurn('toilet', xBed + (W - xBed) / 2, 560, 0);
-    const sink = makeCatalogFurn('vanity-sink', W - bw - 480, yFrontSplit / 2, 90);
+    const toilet = makeCatalogFurn('toilet', W - bw - 380, 560, 270);
+    const sink = makeCatalogFurn('vanity-sink', W - bw - 320, Math.min(bathH - 420, 1500), 270);
     if (toilet) furniture.push(toilet);
     if (sink) furniture.push(sink);
 
-    const counter = makeCatalogFurn(
-      'kitchen-counter',
-      xKitFront + (W - xKitFront) / 2,
-      yFrontSplit + 520,
-      0
-    );
-    const fridge = makeCatalogFurn('fridge', W - bw - 500, L - bw - 550, 180);
-    if (counter && W - xKitFront > 2500) furniture.push(counter);
-    if (fridge) furniture.push(fridge);
+    roomHints.push({ x: xBed / 2, y: yRearSplit / 2, name: 'Bedroom 1', type: 'bedroom' });
   } else {
     // 2BHK / 3BHK / 4BHK
     pushWall({ x: 0, y: yRearSplit }, { x: W, y: yRearSplit });
 
-    // Middle band: Kitchen on left (x=0..xKit), Dining / Hallway in center,
-    // and either Common Bath or Bedroom 3 / Study on right!
-    pushWall(
-      { x: xKit, y: yRearSplit },
-      { x: xKit, y: yFrontSplit },
-      parsed.openKitchen ? 'divider' : 'interior'
-    );
-
-    const rightRoomW =
-      parsed.bhk >= 3 || parsed.studyRoom
-        ? Math.max(2600, Math.min(W * 0.34, 3800))
-        : Math.max(1800, Math.min(W * 0.24, 2400));
-    const xRightMid = Math.round(W - rightRoomW);
-    if (xRightMid > xKit + 1800) {
-      pushWall({ x: xRightMid, y: yRearSplit }, { x: xRightMid, y: yFrontSplit });
-    }
-
-    // Rear band: 2 bedrooms (or 3 for 4BHK) + attached bath in middle/corner
-    const xMasterSplit = Math.round(W * 0.5);
+    // Rear bedroom layout: Master (left) + Bedroom 2 (right), or 3 across on very wide 4BHK
+    const xMasterSplit =
+      parsed.bhk >= 4 && W >= 10500
+        ? Math.round(W * 0.36)
+        : Math.round(
+            Math.min(
+              W - 2600,
+              Math.max(W * 0.5, serviceW + 1180)
+            )
+          );
     pushWall({ x: xMasterSplit, y: 0 }, { x: xMasterSplit, y: yRearSplit });
 
-    if (parsed.bhk >= 4) {
-      const xB4 = Math.round(W * 0.25);
-      const xB5 = Math.round(W * 0.75);
-      pushWall({ x: xB4, y: 0 }, { x: xB4, y: yRearSplit });
-      pushWall({ x: xB5, y: 0 }, { x: xB5, y: yRearSplit });
-    } else if (xMasterSplit > 3600) {
-      // Compact attached bath off Master Bedroom on rear-center
-      const bathW = Math.min(1800, xMasterSplit * 0.34);
-      pushWall({ x: xMasterSplit - bathW, y: 0 }, { x: xMasterSplit - bathW, y: yRearSplit });
+    let xBed2RightSplit = W;
+    if (parsed.bhk >= 4 && W >= 10500) {
+      xBed2RightSplit = Math.round(W * 0.68);
+      pushWall({ x: xBed2RightSplit, y: 0 }, { x: xBed2RightSplit, y: yRearSplit });
     }
 
-    // Place Kitchen Fixtures
-    const kCx = xKit / 2;
-    const kCy = yRearSplit + midHeight / 2;
-    const counter = makeCatalogFurn('kitchen-counter', kCx, yRearSplit + 480, 0);
-    const hob = makeCatalogFurn('stove-hob', kCx, kCy + 350, 0);
-    if (counter && xKit >= 2500) furniture.push(counter);
-    else if (hob) furniture.push(hob);
-
-    // Place Dining Table in center hall
-    const diningX = (xKit + Math.min(xRightMid, W)) / 2;
-    const dining = makeCatalogFurn('dining-4', diningX, kCy, 0);
-    if (dining && xRightMid - xKit > 2200) furniture.push(dining);
-
-    // Place Bedrooms Furniture
-    const bed1 = makeCatalogFurn('bed-king', xMasterSplit * 0.36, yRearSplit / 2, 0);
+    // Master & Bedroom 2 furniture (headboards against top rear wall, clean side clearance)
+    const masterId = xMasterSplit >= 3900 ? 'bed-king' : 'bed-queen';
+    const bed1 = makeCatalogFurn(masterId, Math.max(bw + 1000, xMasterSplit * 0.48), bw + 1120, 0);
     if (bed1) furniture.push(bed1);
-    const bed2 = makeCatalogFurn('bed-queen', (xMasterSplit + W) / 2, yRearSplit / 2, 0);
+    if (yRearSplit >= 3600) {
+      const ward = makeCatalogFurn('wardrobe', bw + 380, yRearSplit - 1020, 90);
+      if (ward) furniture.push(ward);
+    }
+
+    const bed2Center = (xMasterSplit + xBed2RightSplit) / 2;
+    const bed2 = makeCatalogFurn('bed-queen', bed2Center, bw + 1120, 0);
     if (bed2) furniture.push(bed2);
 
-    // Right mid room (Bath or Bedroom 3 / Study)
-    const rCx = (xRightMid + W) / 2;
-    if (parsed.bhk >= 3 || parsed.studyRoom) {
-      const f = makeCatalogFurn(
+    if (xBed2RightSplit < W) {
+      const bed4 = makeCatalogFurn('bed-single', (xBed2RightSplit + W) / 2, bw + 1080, 0);
+      if (bed4) furniture.push(bed4);
+    }
+
+    // Left Service Wing (Compact Baths <= 5 sq m + Open Kitchen)
+    const bathD = Math.round(Math.max(1950, Math.min(2250, midHeight * 0.275)));
+    const wantSecondBath = parsed.bathrooms >= 2;
+    const stackTwoBathsOnLeft =
+      wantSecondBath && midHeight >= bathD * 2 + (parsed.kitchens > 0 ? 2700 : 1200);
+    const hasPujaNiche =
+      parsed.pujaRoom &&
+      midHeight >= bathD * (stackTwoBathsOnLeft ? 2 : 1) + 4300;
+
+    // Continuous left service wing vertical spine
+    const needKitchenBelowBaths = parsed.kitchens > 0;
+    const yBath1End = Math.round(yRearSplit + bathD);
+    const yBath2End = stackTwoBathsOnLeft ? Math.round(yBath1End + bathD) : yBath1End;
+    const yPujaEnd = hasPujaNiche ? Math.round(yBath2End + 1450) : yBath2End;
+    const yKitchenStart = yPujaEnd;
+
+    // Vertical wall for Baths (solid) and Kitchen (divider if openKitchen, else solid)
+    pushWall({ x: serviceW, y: yRearSplit }, { x: serviceW, y: yPujaEnd }, 'interior');
+    if (needKitchenBelowBaths && yFrontSplit > yKitchenStart + 800) {
+      pushWall(
+        { x: serviceW, y: yKitchenStart },
+        { x: serviceW, y: yFrontSplit },
+        parsed.openKitchen ? 'divider' : 'interior'
+      );
+      if (!parsed.openKitchen) {
+        intentionalDoors.push({
+          axis: 'v',
+          coord: serviceW,
+          minSpan: yKitchenStart,
+          maxSpan: yFrontSplit,
+          target: { x: serviceW, y: (yKitchenStart + yFrontSplit) / 2 },
+        });
+      }
+    }
+
+    // Bath 1 horizontal divider (enclosed compact wet room)
+    pushWall({ x: 0, y: yBath1End }, { x: serviceW, y: yBath1End }, 'interior');
+    roomHints.push({
+      x: serviceW / 2,
+      y: (yRearSplit + yBath1End) / 2,
+      name: 'Attached Bath',
+      type: 'bathroom',
+    });
+    // Attached Bath 1 door opens straight from Master Bedroom on top!
+    intentionalDoors.push({
+      axis: 'h',
+      coord: yRearSplit,
+      minSpan: 0,
+      maxSpan: serviceW,
+      target: { x: serviceW * 0.52, y: yRearSplit },
+      widthMm: 762,
+    });
+    bathVentHints.push({ x: 0, y: (yRearSplit + yBath1End) / 2, side: 'left' });
+
+    const toilet1 = makeCatalogFurn('toilet', bw + 400, yRearSplit + 560, 90);
+    const sink1 = makeCatalogFurn('vanity-sink', bw + 340, yBath1End - 480, 90);
+    if (toilet1) furniture.push(toilet1);
+    if (sink1) furniture.push(sink1);
+
+    // Master Bedroom main door into Central Hall (clear right of Bath 1!)
+    intentionalDoors.push({
+      axis: 'h',
+      coord: yRearSplit,
+      minSpan: serviceW,
+      maxSpan: xMasterSplit,
+      target: { x: (serviceW + xMasterSplit) / 2, y: yRearSplit },
+      widthMm: 850,
+    });
+
+    // Optional Right-Mid Room (Bedroom 3 or Study) when needed
+    const hasMidRightRoom = parsed.bhk >= 3 || parsed.studyRoom;
+    const rightRoomW = hasMidRightRoom
+      ? Math.round(Math.max(2550, Math.min(3400, W * 0.36)))
+      : 0;
+    const xRightMid = hasMidRightRoom ? Math.round(W - rightRoomW) : W;
+    const midRightEndY =
+      hasMidRightRoom && midHeight >= 5600
+        ? Math.round(yRearSplit + Math.min(3600, Math.max(3000, midHeight * 0.46)))
+        : yFrontSplit;
+
+    let bath2CornerW = 0;
+    let bath2CornerD = 0;
+
+    if (stackTwoBathsOnLeft) {
+      pushWall({ x: 0, y: yBath2End }, { x: serviceW, y: yBath2End }, 'interior');
+      roomHints.push({
+        x: serviceW / 2,
+        y: (yBath1End + yBath2End) / 2,
+        name: 'Common Bath',
+        type: 'bathroom',
+      });
+      // Common Bath 2 opens RIGHT into Central Family Hall (zero door to Bath 1!)
+      intentionalDoors.push({
+        axis: 'v',
+        coord: serviceW,
+        minSpan: yBath1End,
+        maxSpan: yBath2End,
+        target: { x: serviceW, y: (yBath1End + yBath2End) / 2 },
+        widthMm: 762,
+      });
+      bathVentHints.push({ x: 0, y: (yBath1End + yBath2End) / 2, side: 'left' });
+
+      const toilet2 = makeCatalogFurn('toilet', bw + 400, yBath1End + 560, 90);
+      const sink2 = makeCatalogFurn('vanity-sink', bw + 340, yBath2End - 480, 90);
+      if (toilet2) furniture.push(toilet2);
+      if (sink2) furniture.push(sink2);
+    } else if (wantSecondBath && !hasMidRightRoom && midHeight >= 3200) {
+      // Short plot fallback: tuck compact Bath 2 cleanly in top-right mid corner
+      bath2CornerW = Math.round(Math.max(1750, Math.min(2050, (W - serviceW) * 0.34)));
+      bath2CornerD = Math.round(Math.max(1900, Math.min(2150, midHeight * 0.44)));
+      const xB2 = Math.round(W - bath2CornerW);
+      const yB2 = Math.round(yRearSplit + bath2CornerD);
+      pushWall({ x: xB2, y: yRearSplit }, { x: xB2, y: yB2 }, 'interior');
+      pushWall({ x: xB2, y: yB2 }, { x: W, y: yB2 }, 'interior');
+      roomHints.push({
+        x: xB2 + bath2CornerW / 2,
+        y: yRearSplit + bath2CornerD / 2,
+        name: 'Common Bath',
+        type: 'bathroom',
+      });
+      intentionalDoors.push({
+        axis: 'v',
+        coord: xB2,
+        minSpan: yRearSplit,
+        maxSpan: yB2,
+        target: { x: xB2, y: yRearSplit + bath2CornerD / 2 },
+        widthMm: 762,
+      });
+      bathVentHints.push({ x: W, y: yRearSplit + bath2CornerD / 2, side: 'right' });
+
+      const toilet2 = makeCatalogFurn('toilet', W - bw - 400, yRearSplit + 560, 270);
+      const sink2 = makeCatalogFurn('vanity-sink', W - bw - 340, yB2 - 480, 270);
+      if (toilet2) furniture.push(toilet2);
+      if (sink2) furniture.push(sink2);
+    }
+
+    // Bedroom 2 door into Central Hall (avoid top-right Bath 2 if tucked there!)
+    const bed2DoorMaxX = bath2CornerW > 0 ? W - bath2CornerW : xBed2RightSplit;
+    intentionalDoors.push({
+      axis: 'h',
+      coord: yRearSplit,
+      minSpan: xMasterSplit,
+      maxSpan: Math.max(xMasterSplit + 1200, bed2DoorMaxX),
+      target: { x: (xMasterSplit + bed2DoorMaxX) * 0.5, y: yRearSplit },
+      widthMm: 914.4,
+    });
+
+    if (hasPujaNiche) {
+      pushWall({ x: 0, y: yPujaEnd }, { x: serviceW, y: yPujaEnd }, 'interior');
+      roomHints.push({
+        x: serviceW / 2,
+        y: (yBath2End + yPujaEnd) / 2,
+        name: 'Puja Room',
+        type: 'custom',
+      });
+      intentionalDoors.push({
+        axis: 'v',
+        coord: serviceW,
+        minSpan: yBath2End,
+        maxSpan: yPujaEnd,
+        target: { x: serviceW, y: (yBath2End + yPujaEnd) / 2 },
+        widthMm: 762,
+      });
+    }
+
+    // Kitchen fixtures cleanly tucked vertically along left wall inside Kitchen zone
+    if (needKitchenBelowBaths && yFrontSplit - yKitchenStart >= 2200) {
+      roomHints.push({
+        x: serviceW / 2,
+        y: (yKitchenStart + yFrontSplit) / 2,
+        name: parsed.openKitchen ? 'Open Kitchen' : 'Kitchen',
+        type: 'kitchen',
+      });
+      const kSpan = yFrontSplit - yKitchenStart;
+      if (kSpan >= 2850) {
+        const counter = makeCatalogFurn(
+          'kitchen-counter',
+          bw + 340,
+          yKitchenStart + 1320,
+          90
+        );
+        const fridge = makeCatalogFurn(
+          'fridge',
+          bw + 420,
+          yFrontSplit - 500,
+          90
+        );
+        if (counter) furniture.push(counter);
+        if (fridge && kSpan >= 3650) furniture.push(fridge);
+      } else {
+        const hob = makeCatalogFurn(
+          'stove-hob',
+          bw + 340,
+          (yKitchenStart + yFrontSplit) / 2,
+          90
+        );
+        if (hob) furniture.push(hob);
+      }
+    }
+
+    // Mid-Right Bedroom 3 / Study (leaves central corridor & lower open hall roomy!)
+    if (hasMidRightRoom && xRightMid > serviceW + 1700) {
+      pushWall({ x: xRightMid, y: yRearSplit }, { x: xRightMid, y: midRightEndY }, 'interior');
+      if (midRightEndY < yFrontSplit - 300) {
+        pushWall({ x: xRightMid, y: midRightEndY }, { x: W, y: midRightEndY }, 'interior');
+      }
+      const rm3Name =
+        parsed.bhk >= 3
+          ? xBed2RightSplit < W
+            ? 'Bedroom 4'
+            : 'Bedroom 3'
+          : 'Study Room';
+      roomHints.push({
+        x: (xRightMid + W) / 2,
+        y: (yRearSplit + midRightEndY) / 2,
+        name: rm3Name,
+        type: parsed.bhk >= 3 ? 'bedroom' : 'study',
+      });
+      intentionalDoors.push({
+        axis: 'v',
+        coord: xRightMid,
+        minSpan: yRearSplit,
+        maxSpan: midRightEndY,
+        target: { x: xRightMid, y: midRightEndY - 950 },
+        widthMm: 860,
+      });
+      const r3Furn = makeCatalogFurn(
         parsed.bhk >= 3 ? 'bed-single' : 'study-desk',
-        rCx,
-        kCy,
+        W - bw - (parsed.bhk >= 3 ? 650 : 520),
+        yRearSplit + (midRightEndY - yRearSplit) * 0.45,
+        parsed.bhk >= 3 ? 90 : 270
+      );
+      if (r3Furn) furniture.push(r3Furn);
+    }
+
+    // Central Open Dining & Family Hall ("beech mein khula space")
+    const centralSpanRight =
+      hasMidRightRoom && midRightEndY >= yFrontSplit - 300 ? xRightMid : W;
+    const hallCx =
+      hasMidRightRoom && midRightEndY < yFrontSplit - 300
+        ? (serviceW + W) * 0.48
+        : (serviceW + centralSpanRight) / 2;
+    const hallCy =
+      hasMidRightRoom && midRightEndY < yFrontSplit - 300
+        ? (midRightEndY + yFrontSplit) / 2
+        : yRearSplit + midHeight * 0.56;
+
+    roomHints.push({
+      x: hallCx,
+      y: hallCy,
+      name: parsed.diningArea ? 'Central Dining & Family Hall' : 'Central Family Hall',
+      type: 'dining',
+    });
+
+    if (centralSpanRight - serviceW >= 2400 || midHeight >= 4500) {
+      const dining = makeCatalogFurn(
+        W >= 9500 ? 'dining-6' : 'dining-4',
+        serviceW + Math.min(1850, (centralSpanRight - serviceW) * 0.46),
+        yKitchenStart + Math.min(1750, Math.max(950, (yFrontSplit - yKitchenStart) * 0.48)),
         0
       );
-      if (f) furniture.push(f);
-    } else if (xRightMid > xKit + 1800) {
-      const toilet = makeCatalogFurn('toilet', rCx - 350, kCy, 0);
-      const basin = makeCatalogFurn('vanity-sink', rCx + 350, kCy - 350, 0);
-      if (toilet) furniture.push(toilet);
-      if (basin) furniture.push(basin);
+      if (dining) furniture.push(dining);
+    }
+
+    roomHints.push({
+      x: xMasterSplit / 2,
+      y: yRearSplit / 2,
+      name: 'Master Bedroom',
+      type: 'bedroom',
+    });
+    roomHints.push({
+      x: (xMasterSplit + xBed2RightSplit) / 2,
+      y: yRearSplit / 2,
+      name: 'Bedroom 2',
+      type: 'bedroom',
+    });
+    if (xBed2RightSplit < W) {
+      roomHints.push({
+        x: (xBed2RightSplit + W) / 2,
+        y: yRearSplit / 2,
+        name: 'Bedroom 3',
+        type: 'bedroom',
+      });
     }
   }
 
-  // Car Parking Gate or Staircase? If balcony/stair not added, leave clear driveway space in parking zone.
+  // Optional Staircase along rear of parking or open central hall edge without blocking walkways
+  if (parsed.staircase && frontDepth >= 3400) {
+    const stairX = parsed.carParking ? Math.max(bw + 700, serviceW + 650) : W - bw - 700;
+    const stairY = parsed.carParking ? yFrontSplit - 1700 : yFrontSplit + frontDepth * 0.5;
+    const stair = makeCatalogFurn('stairs-straight', stairX, stairY, 0);
+    if (stair && W - serviceW >= 3200) furniture.push(stair);
+  }
 
-  // 3) Place Doors & Windows cleanly on finalized merged walls
-  // Front Entrance Main Door into Living room
+  // 3) Place Doors & Windows cleanly using explicit architectural targets
+  const openings: Opening[] = [];
+
+  // Front Entrance Main Door into Drawing / Living room
   const frontWall = findWallMatching(
     walls,
     (w) =>
@@ -561,116 +1008,97 @@ export function generateFloorPlanFromPrompt(
   );
   addOpeningOnWall(openings, frontWall, 'door-main', { x: livingCx, y: L }, doorH);
 
-  // Rear Exterior Windows
+  // Explicit Interior Doors (no doors between adjacent bathrooms or adjacent bedrooms!)
+  for (const dSpec of intentionalDoors) {
+    const hostWall = findWallMatching(walls, (w) => {
+      if (w.role !== 'interior') return false;
+      if (dSpec.axis === 'h') {
+        const wMinX = Math.min(w.start.x, w.end.x);
+        const wMaxX = Math.max(w.start.x, w.end.x);
+        return (
+          Math.abs(w.start.y - dSpec.coord) < 25 &&
+          Math.abs(w.end.y - dSpec.coord) < 25 &&
+          wMaxX > dSpec.minSpan + 200 &&
+          wMinX < dSpec.maxSpan - 200 &&
+          wMaxX - wMinX >= 850
+        );
+      } else {
+        const wMinY = Math.min(w.start.y, w.end.y);
+        const wMaxY = Math.max(w.start.y, w.end.y);
+        return (
+          Math.abs(w.start.x - dSpec.coord) < 25 &&
+          Math.abs(w.end.x - dSpec.coord) < 25 &&
+          wMaxY > dSpec.minSpan + 200 &&
+          wMinY < dSpec.maxSpan - 200 &&
+          wMaxY - wMinY >= 850
+        );
+      }
+    });
+    addOpeningOnWall(openings, hostWall, 'door-single', dSpec.target, doorH, dSpec.widthMm);
+  }
+
+  // Exterior Windows & Bathroom Ventilators
   for (const w of walls) {
     if (w.role !== 'boundary') continue;
     const len = dist(w.start, w.end);
-    if (len < 1600) continue;
+    if (len < 1300) continue;
     const mid = { x: (w.start.x + w.end.x) / 2, y: (w.start.y + w.end.y) / 2 };
-    if (Math.abs(w.start.y - L) < 20 && Math.abs(w.end.y - L) < 20) {
-      // Front edge: wide window near living side if long enough
-      if (len > 3600 && !parsed.carParking) {
+    const isBottom = Math.abs(w.start.y - L) < 25 && Math.abs(w.end.y - L) < 25;
+    const isTop = Math.abs(w.start.y) < 25 && Math.abs(w.end.y) < 25;
+    if (isBottom) {
+      if (len > 3400 && !parsed.carParking) {
         addOpeningOnWall(openings, w, 'window-wide', { x: W * 0.25, y: L }, doorH);
       }
-    } else if (Math.abs(w.start.y) < 20 && Math.abs(w.end.y) < 20) {
+      continue;
+    }
+    if (isTop) {
       addOpeningOnWall(openings, w, 'window-wide', mid, doorH);
-    } else {
+      continue;
+    }
+
+    // Check if this exterior side wall segment sits beside a compact bathroom
+    const matchingVent = bathVentHints.find((vh) => {
+      const sideMatch =
+        vh.side === 'left'
+          ? Math.abs(w.start.x) < 25 && Math.abs(w.end.x) < 25
+          : Math.abs(w.start.x - W) < 25 && Math.abs(w.end.x - W) < 25;
+      if (!sideMatch) return false;
+      const minY = Math.min(w.start.y, w.end.y);
+      const maxY = Math.max(w.start.y, w.end.y);
+      return vh.y >= minY + 250 && vh.y <= maxY - 250;
+    });
+    if (matchingVent) {
+      addOpeningOnWall(
+        openings,
+        w,
+        'window-vent',
+        { x: matchingVent.x, y: matchingVent.y },
+        doorH
+      );
+    } else if (len >= 1600) {
       addOpeningOnWall(openings, w, 'window-standard', mid, doorH);
     }
   }
 
-  // Interior Doors along major horizontal split walls & vertical bedroom/bath splits
-  for (const w of walls) {
-    if (w.role !== 'interior') continue;
-    const len = dist(w.start, w.end);
-    if (len < 1300) continue;
-    const mid = { x: (w.start.x + w.end.x) / 2, y: (w.start.y + w.end.y) / 2 };
-    // Avoid blocking open-kitchen wall if already divider; place doors into bedrooms/baths
-    addOpeningOnWall(openings, w, 'door-single', mid, doorH);
-  }
-
-  // Run room detector and apply roomHints so names & types reflect the brief immediately
   detectRooms(walls, []);
-
-  // Populate kitchen, bedroom, study, and bathroom roomHints matching the structural layout
-  const kitchenWEst = Math.max(2400, Math.min(W * 0.36, 3600));
-  if (parsed.bhk === 1) {
-    const xBed = Math.round(W * 0.66);
-    roomHints.push({ x: xBed / 2, y: yFrontSplit / 2, name: 'Bedroom 1', type: 'bedroom' });
-    roomHints.push({ x: (xBed + W) / 2, y: yFrontSplit / 2, name: 'Bathroom 1', type: 'bathroom' });
-    roomHints.push({
-      x: (W * 0.62 + xPark) / 2,
-      y: (yFrontSplit + L) / 2,
-      name: parsed.openKitchen ? 'Open Kitchen' : 'Kitchen',
-      type: 'kitchen',
-    });
-  } else {
-    roomHints.push({
-      x: kitchenWEst / 2,
-      y: (yRearSplit + yFrontSplit) / 2,
-      name: parsed.openKitchen ? 'Open Kitchen' : 'Kitchen',
-      type: 'kitchen',
-    });
-    const xRightMid = Math.round(
-      W -
-        (parsed.bhk >= 3 || parsed.studyRoom
-          ? Math.max(2600, Math.min(W * 0.34, 3800))
-          : Math.max(1800, Math.min(W * 0.24, 2400)))
-    );
-    roomHints.push({
-      x: (kitchenWEst + Math.min(xRightMid, W)) / 2,
-      y: (yRearSplit + yFrontSplit) / 2,
-      name: parsed.diningArea ? 'Dining Hall' : 'Family Hall',
-      type: 'dining',
-    });
-    roomHints.push({
-      x: (xRightMid + W) / 2,
-      y: (yRearSplit + yFrontSplit) / 2,
-      name:
-        parsed.bhk >= 3
-          ? 'Bedroom 3'
-          : parsed.studyRoom
-            ? 'Study Room'
-            : parsed.pujaRoom
-              ? 'Puja & Utility'
-              : 'Common Bath',
-      type: parsed.bhk >= 3 ? 'bedroom' : parsed.studyRoom ? 'study' : 'bathroom',
-    });
-    roomHints.push({
-      x: W * 0.22,
-      y: yRearSplit / 2,
-      name: 'Master Bedroom',
-      type: 'bedroom',
-    });
-    roomHints.push({
-      x: W * 0.76,
-      y: yRearSplit / 2,
-      name: 'Bedroom 2',
-      type: 'bedroom',
-    });
-  }
-
-  if (parsed.staircase && frontDepth > 3200) {
-    const stair = makeCatalogFurn(
-      'stairs-straight',
-      Math.max(bw + 700, livingCx + 950),
-      yFrontSplit + frontDepth * 0.52,
-      90
-    );
-    if (stair) furniture.push(stair);
-  }
 
   const features: string[] = [`${parsed.bhk}BHK`];
   if (parsed.openKitchen) features.push('Open Kitchen');
+  if (parsed.openCenterHall) features.push('Open Center Hall');
   if (parsed.carParking) features.push('Car Parking');
   if (parsed.studyRoom) features.push('Study');
   if (parsed.balcony) features.push('Balcony');
   if (parsed.pujaRoom) features.push('Puja');
   if (parsed.staircase) features.push('Stairs');
+  if (wasExtended) {
+    features.push(
+      `Length Adjusted (${roundForUnit(fromMm(parsedRaw.lengthMm, parsed.unit), parsed.unit)}→${roundForUnit(fromMm(L, parsed.unit), parsed.unit)} ${parsed.unit})`
+    );
+  }
 
   return {
     parsed,
-    summary: `${Math.round((parsed.breadthMm / 304.8) * 10) / 10}×${Math.round((parsed.lengthMm / 304.8) * 10) / 10} ft · ${parsed.facing.toUpperCase()} facing · ${features.join(' · ')}`,
+    summary: `${roundForUnit(fromMm(parsed.breadthMm, parsed.unit), parsed.unit)}×${roundForUnit(fromMm(parsed.lengthMm, parsed.unit), parsed.unit)} ${parsed.unit} · ${parsed.facing.toUpperCase()} facing · ${features.join(' · ')}`,
     config: nextConfig,
     walls,
     openings,
@@ -740,10 +1168,13 @@ export function compileAiLayoutSpec(
     spec.breadthVal && spec.breadthVal > 0
       ? Math.max(toMm(spec.breadthVal, unit), 3600)
       : parsed.breadthMm;
-  const lengthMm =
+  const rawLengthMm =
     spec.lengthVal && spec.lengthVal > 0
       ? Math.max(toMm(spec.lengthVal, unit), 4800)
       : parsed.lengthMm;
+  const lengthMm = parsed.autoExtendLength
+    ? Math.min(rawLengthMm, Math.round(parsed.lengthMm * 1.45))
+    : parsed.lengthMm;
   const facing: FacingDirection = spec.facing ?? parsed.facing;
 
   const bw = baseConfig?.boundaryWallWidthMm ?? 230;
@@ -854,6 +1285,59 @@ export function compileAiLayoutSpec(
     }
   }
 
+  // Architectural Sanity Quality Gate on remote LLM layout:
+  // Rejects unrealistic >7.5 sq m bathrooms, cramped bedrooms on spacious plots, or missing open center hall.
+  const plotAreaSqM = (breadthMm * lengthMm) / 1_000_000;
+  const maxBedSqM = detected
+    .filter((r) => r.type === 'bedroom')
+    .reduce((m, r) => Math.max(m, r.areaSqMm / 1_000_000), 0);
+  const badBathroom = detected.some((r) => {
+    if (r.type !== 'bathroom') return false;
+    const sqm = r.areaSqMm / 1_000_000;
+    return sqm > 7.5 || (maxBedSqM > 0 && sqm > maxBedSqM * 0.85);
+  });
+  const crampedBedroom =
+    plotAreaSqM >= 65 &&
+    detected.some((r) => r.type === 'bedroom' && r.areaSqMm / 1_000_000 < 6.5);
+  const maxCommonSqM = detected
+    .filter((r) => r.type === 'living' || r.type === 'dining' || r.type === 'hallway')
+    .reduce((m, r) => Math.max(m, r.areaSqMm / 1_000_000), 0);
+  const largestUntaggedSqM = detected.reduce(
+    (m, r) => Math.max(m, r.areaSqMm / 1_000_000),
+    0
+  );
+  const missingOpenCenter =
+    parsed.openCenterHall &&
+    plotAreaSqM >= 80 &&
+    detected.length >= 6 &&
+    maxCommonSqM < 11 &&
+    largestUntaggedSqM < 13;
+
+  if (badBathroom || crampedBedroom || missingOpenCenter || detected.length < 3) {
+    const localPlan = generateFloorPlanFromPrompt(fallbackPrompt, baseConfig);
+    return {
+      ...localPlan,
+      roomsTagged: [],
+    };
+  }
+
+  const pointInPoly = (pt: Point2D, poly: Point2D[]) => {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i].x;
+      const yi = poly[i].y;
+      const xj = poly[j].x;
+      const yj = poly[j].y;
+      if (yi > pt.y !== yj > pt.y && pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi + 1e-9) + xi) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  };
+
+  const findRoomAt = (pt: Point2D) =>
+    detected.find((r) => pointInPoly(pt, r.polygon));
+
   const openings: Opening[] = [];
   // Front door near bottom edge
   const frontWall = walls.find(
@@ -875,10 +1359,39 @@ export function compileAiLayoutSpec(
   for (const w of walls) {
     const len = dist(w.start, w.end);
     const mid = { x: (w.start.x + w.end.x) / 2, y: (w.start.y + w.end.y) / 2 };
-    if (w.role === 'boundary' && w.id !== frontWall?.id && len > 1600) {
-      addOpeningOnWall(openings, w, 'window-standard', mid, doorH);
-    } else if (w.role === 'interior' && len > 1250) {
-      addOpeningOnWall(openings, w, 'door-single', mid, doorH);
+    const nx = -(w.end.y - w.start.y) / (len || 1);
+    const ny = (w.end.x - w.start.x) / (len || 1);
+    const rA = findRoomAt({ x: mid.x + nx * 320, y: mid.y + ny * 320 });
+    const rB = findRoomAt({ x: mid.x - nx * 320, y: mid.y - ny * 320 });
+
+    if (w.role === 'boundary' && w.id !== frontWall?.id && len > 1300) {
+      const isBathWall = rA?.type === 'bathroom' || rB?.type === 'bathroom';
+      addOpeningOnWall(
+        openings,
+        w,
+        isBathWall ? 'window-vent' : 'window-standard',
+        mid,
+        doorH
+      );
+    } else if (w.role === 'interior' && len > 1050) {
+      // Never put doors between two bedrooms, two bathrooms, or bathroom & kitchen
+      if (
+        (rA?.type === 'bedroom' && rB?.type === 'bedroom') ||
+        (rA?.type === 'bathroom' && rB?.type === 'bathroom') ||
+        (rA?.type === 'bathroom' && rB?.type === 'kitchen') ||
+        (rA?.type === 'kitchen' && rB?.type === 'bathroom')
+      ) {
+        continue;
+      }
+      const touchesBath = rA?.type === 'bathroom' || rB?.type === 'bathroom';
+      addOpeningOnWall(
+        openings,
+        w,
+        'door-single',
+        mid,
+        doorH,
+        touchesBath ? 762 : undefined
+      );
     }
   }
 
@@ -897,6 +1410,12 @@ export function compileAiLayoutSpec(
     walls,
     openings,
     furniture,
+    roomHints: detected.map((r) => ({
+      x: r.center.x,
+      y: r.center.y,
+      name: r.name,
+      type: r.type,
+    })),
     roomsTagged,
   };
 }

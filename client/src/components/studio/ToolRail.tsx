@@ -90,6 +90,8 @@ export const ToolRail: React.FC<ToolRailProps> = ({
     setDrawWallRole,
     wallChainMode,
     setWallChainMode,
+    orthoEnabled,
+    toggleOrtho,
     customDrawThicknessMm,
     setCustomDrawThicknessMm,
     activeShapeKind,
@@ -313,6 +315,23 @@ export const ToolRail: React.FC<ToolRailProps> = ({
                   className="font-mono-tabular w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-900"
                 />
               </div>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
+                <div>
+                  <span className="block font-medium text-slate-700">
+                    90° Ortho Lock
+                  </span>
+                  <span className="text-[10px] text-slate-400">
+                    Straight H/V walls (hold Shift for free)
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={orthoEnabled}
+                  onChange={toggleOrtho}
+                  className="rounded border-slate-300 text-blue-600"
+                />
+              </label>
 
               <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
                 <span className="font-medium text-slate-700">

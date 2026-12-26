@@ -519,37 +519,53 @@ export function renderFloorPlan2D(
     );
   }
 
-  // 8. Room Labels (above furniture/floor for readability)
+  // 8. Room Labels (clipped & halo-backed so adjacent room names and furniture stay legible)
   for (const room of rooms) {
     const scrW = room.widthMm * z;
     const scrH = room.heightMm * z;
-    if (scrW < 42 || scrH < 28) continue;
+    if (scrW < 34 || scrH < 24) continue;
 
     const c = worldToScreen(room.center, cam);
+    const maxTextW = Math.max(24, scrW - 10);
+    const compact = scrW < 68 || scrH < 46;
+
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
+    // Soft translucent paper halo behind label
+    const boxW = Math.min(maxTextW + 6, compact ? 64 : 112);
+    const boxH = compact ? 16 : 38;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+    ctx.beginPath();
+    ctx.roundRect(c.x - boxW / 2, c.y - boxH / 2, boxW, boxH, 4);
+    ctx.fill();
+
     ctx.fillStyle = '#0F172A';
-    ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(room.name, c.x, c.y - 11);
+    ctx.font = compact
+      ? '700 9.5px "Plus Jakarta Sans", sans-serif'
+      : '700 10.5px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(room.name, c.x, compact ? c.y : c.y - 10, maxTextW);
 
-    ctx.fillStyle = '#475569';
-    ctx.font = '500 10px "JetBrains Mono", monospace';
-    ctx.fillText(
-      `${formatLength(room.widthMm, config.unit, {
-        showUnit: false,
-        feetInches: config.useFeetInches,
-      })} × ${formatLength(room.heightMm, config.unit, {
-        feetInches: config.useFeetInches,
-      })}`,
-      c.x,
-      c.y + 3
-    );
+    if (!compact) {
+      ctx.fillStyle = '#475569';
+      ctx.font = '500 9px "JetBrains Mono", monospace';
+      ctx.fillText(
+        `${formatLength(room.widthMm, config.unit, {
+          showUnit: false,
+          feetInches: config.useFeetInches,
+        })} × ${formatLength(room.heightMm, config.unit, {
+          feetInches: config.useFeetInches,
+        })}`,
+        c.x,
+        c.y + 2,
+        maxTextW
+      );
 
-    ctx.fillStyle = '#2563EB';
-    ctx.font = '600 10px "JetBrains Mono", monospace';
-    ctx.fillText(formatArea(room.areaSqMm, config.unit), c.x, c.y + 16);
+      ctx.fillStyle = '#2563EB';
+      ctx.font = '600 9px "JetBrains Mono", monospace';
+      ctx.fillText(formatArea(room.areaSqMm, config.unit), c.x, c.y + 13, maxTextW);
+    }
     ctx.restore();
   }
 
@@ -607,18 +623,24 @@ export function renderFloorPlan2D(
       '#0F172A'
     );
 
-    // Individual interior wall lengths & selected wall length
+    // Individual interior wall lengths (show cleanly when selected/hovered/drawing, or very long >= 130px)
     for (const w of walls) {
       const isSel = overlay.selectedWallId === w.id;
+      const isHov = overlay.hoveredWallId === w.id;
+      const activelyDrafting =
+        Boolean(overlay.wallDraftStart) || Boolean(overlay.draggingWallId);
       if (w.role === 'boundary' && !isSel) continue;
+      if (w.role === 'divider' && !isSel && !isHov && !activelyDrafting) continue;
       const lenMm = dist(w.start, w.end);
-      if (lenMm * z < 36) continue;
+      const lenPx = lenMm * z;
+      if (!isSel && !isHov && !activelyDrafting && lenPx < 130) continue;
+      if (lenPx < 36) continue;
 
       const s0 = worldToScreen(w.start, cam);
       const s1 = worldToScreen(w.end, cam);
       const dir = normalize(sub(s1, s0));
       const n = perpCW(dir);
-      const offsetPx = isSel ? -18 : -14;
+      const offsetPx = isSel ? -16 : 0;
       const mx = (s0.x + s1.x) / 2 + n.x * offsetPx;
       const my = (s0.y + s1.y) / 2 + n.y * offsetPx;
 
@@ -627,14 +649,16 @@ export function renderFloorPlan2D(
       });
 
       ctx.save();
-      ctx.font = '600 10px "JetBrains Mono", monospace';
-      const tw = ctx.measureText(label).width + 8;
-      ctx.fillStyle = isSel ? '#2563EB' : 'rgba(255,255,255,0.92)';
+      ctx.font = isSel
+        ? '600 10px "JetBrains Mono", monospace'
+        : '600 8.5px "JetBrains Mono", monospace';
+      const tw = ctx.measureText(label).width + 7;
+      ctx.fillStyle = isSel ? '#2563EB' : 'rgba(255,255,255,0.88)';
       ctx.strokeStyle = isSel ? '#1D4ED8' : '#CBD5E1';
       ctx.lineWidth = 0.75;
-      ctx.fillRect(mx - tw / 2, my - 8, tw, 16);
-      ctx.strokeRect(mx - tw / 2, my - 8, tw, 16);
-      ctx.fillStyle = isSel ? '#FFFFFF' : '#334155';
+      ctx.fillRect(mx - tw / 2, my - 7, tw, 14);
+      ctx.strokeRect(mx - tw / 2, my - 7, tw, 14);
+      ctx.fillStyle = isSel ? '#FFFFFF' : '#475569';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, mx, my);

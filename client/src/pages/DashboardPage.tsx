@@ -451,12 +451,15 @@ export const DashboardPage: React.FC = () => {
                         gen = compiled;
                         const bMm = compiled.config.breadthMm ?? 9144;
                         const lMm = compiled.config.lengthMm ?? 15240;
-                        remoteHints = (remote.spec.rooms ?? []).map((r) => ({
-                          x: (Number(r.xRatio) || 0.5) * bMm,
-                          y: (Number(r.yRatio) || 0.5) * lMm,
-                          name: r.name,
-                          type: r.type as import('../types/floorplan.ts').RoomType,
-                        }));
+                        remoteHints =
+                          compiled.roomHints && compiled.roomHints.length > 0
+                            ? compiled.roomHints
+                            : (remote.spec.rooms ?? []).map((r) => ({
+                                x: (Number(r.xRatio) || 0.5) * bMm,
+                                y: (Number(r.yRatio) || 0.5) * lMm,
+                                name: r.name,
+                                type: r.type as import('../types/floorplan.ts').RoomType,
+                              }));
                       } catch {
                         // Fallback cleanly to deterministic generator
                       }

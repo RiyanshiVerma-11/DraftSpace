@@ -312,6 +312,8 @@ export const AiPromptBriefForm: React.FC<AiPromptBriefFormProps> = ({
         <div className="flex flex-wrap gap-1.5">
           {(
             [
+              ['openCenterHall', 'Open Center Hall (Spacious Middle)'],
+              ['autoExtendLength', 'Auto-Extend Length if Tight'],
               ['carParking', 'Car Parking'],
               ['diningArea', 'Dining Area'],
               ['studyRoom', 'Study / Office'],

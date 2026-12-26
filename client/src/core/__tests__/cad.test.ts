@@ -6,6 +6,7 @@ import {
   addShapeWallsWithMerge,
   addWallWithMerge,
   findAxisWallClearances,
+  findSnapPoint,
 } from '../wallOps.ts';
 import { detectRooms } from '../roomDetector.ts';
 
@@ -91,5 +92,59 @@ describe('Automatic room detection', () => {
     expect(clr.down?.distMm).toBeCloseTo(12000, 1);
     expect(clr.left?.distMm).toBeCloseTo(3000, 1);
     expect(clr.right?.distMm).toBeCloseTo(4000, 1);
+  });
+
+  it('locks free-drawn walls strictly to 90 degrees by default even with grid and snap active', () => {
+    const cfg = getDefaultConfigForUnit('m');
+    cfg.breadthMm = 7000;
+    cfg.lengthMm = 17000;
+    const walls = generateBoundaryWalls(cfg);
+    const anchorStart = { x: 1000, y: 5100 };
+
+    // Diagonal pointer resembling the ~42° screenshot should snap horizontally (0°) or vertically (90°)
+    const hSnap = findSnapPoint(
+      { x: 3690, y: 7420 },
+      {
+        walls,
+        zoomPxPerMm: 0.05,
+        unit: 'm',
+        snapEnabled: true,
+        gridEnabled: true,
+        orthoEnabled: true,
+        anchorStart,
+      }
+    );
+    expect(hSnap.point.y).toBe(anchorStart.y);
+
+    const vSnap = findSnapPoint(
+      { x: 1850, y: 9230 },
+      {
+        walls,
+        zoomPxPerMm: 0.05,
+        unit: 'm',
+        snapEnabled: true,
+        gridEnabled: true,
+        orthoEnabled: true,
+        anchorStart,
+      }
+    );
+    expect(vSnap.point.x).toBe(anchorStart.x);
+
+    // Dragging horizontally to meet the right boundary wall (x=7000) snaps cleanly on-wall at exact y=anchorStart.y
+    const tJunctionSnap = findSnapPoint(
+      { x: 6950, y: 7500 },
+      {
+        walls,
+        zoomPxPerMm: 0.05,
+        unit: 'm',
+        snapEnabled: true,
+        gridEnabled: true,
+        orthoEnabled: true,
+        anchorStart,
+      }
+    );
+    expect(tJunctionSnap.type).toBe('on-wall');
+    expect(tJunctionSnap.point.x).toBeCloseTo(7000, 1);
+    expect(tJunctionSnap.point.y).toBe(anchorStart.y);
   });
 });

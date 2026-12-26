@@ -41,21 +41,201 @@ export function findSnapPoint(
   opts: FindSnapOptions
 ): SnapResult {
   const snapTolMm = Math.max(40, 12 / Math.max(opts.zoomPxPerMm, 0.005));
-  let candidate = { ...pointerMm };
+  const candidate = { ...pointerMm };
   const guides: Array<{ from: Point2D; to: Point2D }> = [];
 
-  // Optional 45-degree / 90-degree angle lock from anchorStart
+  // Strict 90-degree orthogonal lock from anchorStart (H/V axis locked end-to-end
+  // so downstream alignment/grid/on-wall snaps never pull the wall off 90°)
   if (opts.orthoEnabled && opts.anchorStart) {
-    const dx = candidate.x - opts.anchorStart.x;
-    const dy = candidate.y - opts.anchorStart.y;
-    const len = Math.hypot(dx, dy);
-    if (len > 10) {
-      const rawAngle = Math.atan2(dy, dx);
-      const snapAngle = Math.round(rawAngle / (Math.PI / 4)) * (Math.PI / 4);
-      candidate = {
-        x: opts.anchorStart.x + Math.cos(snapAngle) * len,
-        y: opts.anchorStart.y + Math.sin(snapAngle) * len,
+    const ax = opts.anchorStart.x;
+    const ay = opts.anchorStart.y;
+    const dx = candidate.x - ax;
+    const dy = candidate.y - ay;
+
+    if (Math.hypot(dx, dy) <= 10) {
+      return { point: { x: ax, y: ay }, type: 'none', guides };
+    }
+
+    const isHoriz = Math.abs(dx) >= Math.abs(dy);
+
+    if (!opts.snapEnabled) {
+      return {
+        point: isHoriz ? { x: candidate.x, y: ay } : { x: ax, y: candidate.y },
+        type: 'none',
+        guides,
       };
+    }
+
+    if (isHoriz) {
+      // Horizontal (0° / 180°): always keep y === ay
+      let bestEnd: { pt: Point2D; d: number } | null = null;
+      for (const w of opts.walls) {
+        for (const pt of [w.start, w.end]) {
+          if (Math.abs(pt.y - ay) <= 2) {
+            const d = Math.abs(pt.x - candidate.x);
+            if (d <= snapTolMm && (!bestEnd || d < bestEnd.d)) {
+              bestEnd = { pt: { x: pt.x, y: ay }, d };
+            }
+          }
+        }
+      }
+      if (bestEnd) {
+        return { point: bestEnd.pt, type: 'endpoint', guides };
+      }
+
+      let bestMid: { pt: Point2D; d: number; wallId: string } | null = null;
+      for (const w of opts.walls) {
+        const mid = midpoint(w.start, w.end);
+        if (Math.abs(mid.y - ay) <= 2) {
+          const d = Math.abs(mid.x - candidate.x);
+          if (d <= snapTolMm && (!bestMid || d < bestMid.d)) {
+            bestMid = { pt: { x: mid.x, y: ay }, d, wallId: w.id };
+          }
+        }
+      }
+      if (bestMid) {
+        return {
+          point: bestMid.pt,
+          type: 'midpoint',
+          targetWallId: bestMid.wallId,
+          guides,
+        };
+      }
+
+      // Perpendicular intersection on existing walls along y = ay
+      let bestWallHit: { pt: Point2D; d: number; wallId: string } | null = null;
+      for (const w of opts.walls) {
+        const dyW = w.end.y - w.start.y;
+        if (Math.abs(dyW) <= 1) continue;
+        const minY = Math.min(w.start.y, w.end.y) - 2;
+        const maxY = Math.max(w.start.y, w.end.y) + 2;
+        if (ay < minY || ay > maxY) continue;
+        const t = (ay - w.start.y) / dyW;
+        const ix = w.start.x + t * (w.end.x - w.start.x);
+        const d = Math.abs(ix - candidate.x);
+        if (d <= snapTolMm && (!bestWallHit || d < bestWallHit.d)) {
+          bestWallHit = { pt: { x: ix, y: ay }, d, wallId: w.id };
+        }
+      }
+      if (bestWallHit) {
+        return {
+          point: bestWallHit.pt,
+          type: 'on-wall',
+          targetWallId: bestWallHit.wallId,
+          guides,
+        };
+      }
+
+      // Vertex X alignment along y = ay
+      const alignTol = snapTolMm * 0.75;
+      let alignedX: number | null = null;
+      let alignSource: Point2D | null = null;
+      for (const w of opts.walls) {
+        for (const pt of [w.start, w.end]) {
+          if (alignedX === null && Math.abs(candidate.x - pt.x) <= alignTol) {
+            alignedX = pt.x;
+            alignSource = pt;
+          }
+        }
+      }
+      if (alignedX !== null && alignSource) {
+        const finalPt = { x: alignedX, y: ay };
+        guides.push({ from: alignSource, to: finalPt });
+        return { point: finalPt, type: 'alignment', guides };
+      }
+
+      if (opts.gridEnabled) {
+        const { minorMm } = getAdaptiveGridStepMm(opts.unit, opts.zoomPxPerMm);
+        const gx = Math.round(candidate.x / minorMm) * minorMm;
+        return { point: { x: gx, y: ay }, type: 'grid', guides };
+      }
+
+      return { point: { x: candidate.x, y: ay }, type: 'none', guides };
+    } else {
+      // Vertical (90° / 270°): always keep x === ax
+      let bestEnd: { pt: Point2D; d: number } | null = null;
+      for (const w of opts.walls) {
+        for (const pt of [w.start, w.end]) {
+          if (Math.abs(pt.x - ax) <= 2) {
+            const d = Math.abs(pt.y - candidate.y);
+            if (d <= snapTolMm && (!bestEnd || d < bestEnd.d)) {
+              bestEnd = { pt: { x: ax, y: pt.y }, d };
+            }
+          }
+        }
+      }
+      if (bestEnd) {
+        return { point: bestEnd.pt, type: 'endpoint', guides };
+      }
+
+      let bestMid: { pt: Point2D; d: number; wallId: string } | null = null;
+      for (const w of opts.walls) {
+        const mid = midpoint(w.start, w.end);
+        if (Math.abs(mid.x - ax) <= 2) {
+          const d = Math.abs(mid.y - candidate.y);
+          if (d <= snapTolMm && (!bestMid || d < bestMid.d)) {
+            bestMid = { pt: { x: ax, y: mid.y }, d, wallId: w.id };
+          }
+        }
+      }
+      if (bestMid) {
+        return {
+          point: bestMid.pt,
+          type: 'midpoint',
+          targetWallId: bestMid.wallId,
+          guides,
+        };
+      }
+
+      // Perpendicular intersection on existing walls along x = ax
+      let bestWallHit: { pt: Point2D; d: number; wallId: string } | null = null;
+      for (const w of opts.walls) {
+        const dxW = w.end.x - w.start.x;
+        if (Math.abs(dxW) <= 1) continue;
+        const minX = Math.min(w.start.x, w.end.x) - 2;
+        const maxX = Math.max(w.start.x, w.end.x) + 2;
+        if (ax < minX || ax > maxX) continue;
+        const t = (ax - w.start.x) / dxW;
+        const iy = w.start.y + t * (w.end.y - w.start.y);
+        const d = Math.abs(iy - candidate.y);
+        if (d <= snapTolMm && (!bestWallHit || d < bestWallHit.d)) {
+          bestWallHit = { pt: { x: ax, y: iy }, d, wallId: w.id };
+        }
+      }
+      if (bestWallHit) {
+        return {
+          point: bestWallHit.pt,
+          type: 'on-wall',
+          targetWallId: bestWallHit.wallId,
+          guides,
+        };
+      }
+
+      // Vertex Y alignment along x = ax
+      const alignTol = snapTolMm * 0.75;
+      let alignedY: number | null = null;
+      let alignSource: Point2D | null = null;
+      for (const w of opts.walls) {
+        for (const pt of [w.start, w.end]) {
+          if (alignedY === null && Math.abs(candidate.y - pt.y) <= alignTol) {
+            alignedY = pt.y;
+            alignSource = pt;
+          }
+        }
+      }
+      if (alignedY !== null && alignSource) {
+        const finalPt = { x: ax, y: alignedY };
+        guides.push({ from: alignSource, to: finalPt });
+        return { point: finalPt, type: 'alignment', guides };
+      }
+
+      if (opts.gridEnabled) {
+        const { minorMm } = getAdaptiveGridStepMm(opts.unit, opts.zoomPxPerMm);
+        const gy = Math.round(candidate.y / minorMm) * minorMm;
+        return { point: { x: ax, y: gy }, type: 'grid', guides };
+      }
+
+      return { point: { x: ax, y: candidate.y }, type: 'none', guides };
     }
   }
 

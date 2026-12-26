@@ -291,9 +291,15 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
           const val = Number(typedLengthBuf);
           if (val > 0 && pointerWorld) {
             const lenMm = toMm(val, project.config.unit);
+            const orthoActive = e.shiftKey ? !orthoEnabled : orthoEnabled;
             const rawDir =
               dist(wallStart, pointerWorld) > 10
-                ? normalize(sub(pointerWorld, wallStart))
+                ? orthoActive
+                  ? Math.abs(pointerWorld.x - wallStart.x) >=
+                    Math.abs(pointerWorld.y - wallStart.y)
+                    ? { x: Math.sign(pointerWorld.x - wallStart.x) || 1, y: 0 }
+                    : { x: 0, y: Math.sign(pointerWorld.y - wallStart.y) || 1 }
+                  : normalize(sub(pointerWorld, wallStart))
                 : { x: 1, y: 0 };
             const endPt = {
               x: wallStart.x + rawDir.x * lenMm,
@@ -697,7 +703,8 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
       unit: project.config.unit,
       snapEnabled,
       gridEnabled,
-      orthoEnabled: orthoEnabled || shiftHeld,
+      // Default 90° ortho when orthoEnabled is ON; hold Shift to temporarily toggle free-angle
+      orthoEnabled: shiftHeld ? !orthoEnabled : orthoEnabled,
       anchorStart,
     });
   };
@@ -979,7 +986,13 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
         return;
       }
       if (d.kind === 'endpoint') {
-        const snap = computeSnappedWorld(localPx, null, e.shiftKey);
+        const hostWall = project.walls.find((w) => w.id === d.wallId);
+        const otherAnchor = hostWall
+          ? d.end === 'start'
+            ? hostWall.end
+            : hostWall.start
+          : null;
+        const snap = computeSnappedWorld(localPx, otherAnchor, e.shiftKey);
         setSnapResult(snap);
         previewMoveWallEndpoint(d.wallId, d.end, snap.point);
         return;
@@ -1220,12 +1233,16 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
                   {Math.round(angleDeg(wallStart, pointerWorld))}°
                 </span>
               )}
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                {orthoEnabled ? '90° Ortho · Shift = Free' : 'Free Angle · Shift = 90°'}
+              </span>
               <span className="text-slate-400">Esc / Right-click to finish</span>
             </>
           ) : (
             <span className="text-slate-600">
-              Click anywhere on canvas or boundary wall to start drawing{' '}
+              Click anywhere on canvas or boundary wall to start{' '}
               <strong className="text-slate-900">
+                {orthoEnabled ? '90° straight' : 'free-angle'}{' '}
                 {drawWallRole === 'boundary' ? 'Boundary' : 'Interior'} Wall
               </strong>
             </span>
