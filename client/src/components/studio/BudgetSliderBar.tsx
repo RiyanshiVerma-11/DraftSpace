@@ -67,7 +67,7 @@ export const BudgetSliderBar: React.FC<{
       onMouseDown={(e) => e.stopPropagation()}
       className={
         isControlled
-          ? 'fixed left-[64px] bottom-4 z-40 select-text'
+          ? 'fixed left-[74px] bottom-4 z-40 select-text'
           : 'fixed left-3 bottom-4 z-40 select-text'
       }
     >

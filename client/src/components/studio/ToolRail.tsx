@@ -226,7 +226,7 @@ export const ToolRail: React.FC<ToolRailProps> = ({
   return (
     <div className="flex shrink-0 border-r border-slate-200 bg-white">
       {/* Primary Vertical Rail */}
-      <aside className="flex w-[56px] flex-col items-center gap-0.5 overflow-y-auto border-r border-slate-200 bg-slate-50 py-2">
+      <aside className="flex w-[66px] flex-col items-center gap-0.5 overflow-y-auto border-r border-slate-200 bg-slate-50 py-2">
         {TOOLS.map((t) => {
           const Icon = t.icon;
           const active = activeTool === t.id;
@@ -236,14 +236,14 @@ export const ToolRail: React.FC<ToolRailProps> = ({
               type="button"
               onClick={() => setTool(t.id)}
               title={`${t.label} (${t.shortcut})`}
-              className={`flex w-12 flex-col items-center gap-0.5 rounded-lg py-1 text-[9px] leading-tight font-semibold transition ${
+              className={`flex w-[58px] flex-col items-center gap-0.5 rounded-lg py-1 text-[9.5px] leading-tight font-semibold transition ${
                 active
                   ? 'bg-blue-600 text-white shadow-xs'
                   : 'text-slate-600 hover:bg-white hover:text-slate-900'
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
-              <span className="truncate max-w-full px-0.5">{t.label}</span>
+              <span className="whitespace-nowrap">{t.label}</span>
             </button>
           );
         })}
@@ -259,16 +259,14 @@ export const ToolRail: React.FC<ToolRailProps> = ({
                   type="button"
                   onClick={() => onToggleSmartPanel(item.id)}
                   title={item.title}
-                  className={`flex w-12 flex-col items-center gap-0.5 rounded-lg py-1 text-[9px] leading-tight font-semibold transition cursor-pointer ${
+                  className={`flex w-[58px] flex-col items-center gap-0.5 rounded-lg py-1 text-[9.5px] leading-tight font-semibold transition cursor-pointer ${
                     active
                       ? item.activeClass
                       : 'text-slate-600 hover:bg-white hover:text-slate-900'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
-                  <span className="truncate max-w-full px-0.5">
-                    {item.label}
-                  </span>
+                  <span className="whitespace-nowrap">{item.label}</span>
                 </button>
               );
             })}

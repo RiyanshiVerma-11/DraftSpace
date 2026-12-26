@@ -98,7 +98,7 @@ export const ClientTourDock: React.FC<{
       onMouseDown={(e) => e.stopPropagation()}
       className={
         isControlled
-          ? 'fixed left-[64px] bottom-4 z-40 select-text'
+          ? 'fixed left-[74px] bottom-4 z-40 select-text'
           : 'fixed left-[334px] bottom-4 z-40 select-text'
       }
     >
