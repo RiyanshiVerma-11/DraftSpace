@@ -40,7 +40,12 @@ export async function callGeminiJson<T>(opts: {
   userPrompt: string;
   imageDataUrl?: string;
 }): Promise<{ data: T; model: string }> {
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  const models = [
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-2.0-flash',
+    'gemini-2.0-flash-lite',
+  ];
   const parts: Array<Record<string, unknown>> = [
     { text: `${opts.systemPrompt}\n\n${opts.userPrompt}` },
   ];
@@ -79,7 +84,17 @@ export async function callGeminiJson<T>(opts: {
         error?: { message?: string };
       };
       lastError = errBody.error?.message || `Gemini HTTP ${res.status}`;
-      if (res.status === 404) continue; // Try fallback model name
+      // Retry with next fallback model on missing model, rate limits, or temporary demand spikes
+      if (
+        res.status === 404 ||
+        res.status === 429 ||
+        res.status === 500 ||
+        res.status === 502 ||
+        res.status === 503 ||
+        res.status === 504
+      ) {
+        continue;
+      }
       throw new Error(lastError);
     }
 
@@ -102,9 +117,18 @@ export async function callGroqJson<T>(opts: {
   userPrompt: string;
   imageDataUrl?: string;
 }): Promise<{ data: T; model: string }> {
-  const model = opts.imageDataUrl
-    ? 'meta-llama/llama-4-scout-17b-16e-instruct'
-    : 'llama-3.3-70b-versatile';
+  const models = opts.imageDataUrl
+    ? [
+        'meta-llama/llama-4-scout-17b-16e-instruct',
+        'meta-llama/llama-4-maverick-17b-128e-instruct',
+      ]
+    : [
+        'openai/gpt-oss-120b',
+        'llama-3.1-8b-instant',
+        'qwen/qwen3-32b',
+        'meta-llama/llama-4-scout-17b-16e-instruct',
+        'llama-3.3-70b-versatile',
+      ];
 
   const userContent: unknown = opts.imageDataUrl
     ? [
@@ -113,41 +137,57 @@ export async function callGroqJson<T>(opts: {
       ]
     : opts.userPrompt;
 
-  const body: Record<string, unknown> = {
-    model,
-    temperature: 0.2,
-    messages: [
-      { role: 'system', content: `${opts.systemPrompt}\nReturn ONLY valid JSON.` },
-      { role: 'user', content: userContent },
-    ],
-  };
-
-  if (!opts.imageDataUrl) {
-    body.response_format = { type: 'json_object' };
-  }
-
-  const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${opts.apiKey}`,
-    },
-    body: JSON.stringify(body),
-  });
-
-  if (!res.ok) {
-    const errBody = (await res.json().catch(() => ({}))) as {
-      error?: { message?: string };
+  let lastError = 'Groq request failed';
+  for (const model of models) {
+    const body: Record<string, unknown> = {
+      model,
+      temperature: 0.2,
+      messages: [
+        { role: 'system', content: `${opts.systemPrompt}\nReturn ONLY valid JSON.` },
+        { role: 'user', content: userContent },
+      ],
     };
-    throw new Error(errBody.error?.message || `Groq HTTP ${res.status}`);
+
+    if (!opts.imageDataUrl) {
+      body.response_format = { type: 'json_object' };
+    }
+
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${opts.apiKey}`,
+      },
+      body: JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      lastError = errBody.error?.message || `Groq HTTP ${res.status}`;
+      const modelMissing =
+        res.status === 404 ||
+        res.status === 429 ||
+        res.status >= 500 ||
+        /does not exist|do not have access|decommissioned|not found|not supported/i.test(
+          lastError
+        );
+      if (modelMissing) {
+        continue;
+      }
+      throw new Error(lastError);
+    }
+
+    const payload = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const rawText = payload.choices?.[0]?.message?.content ?? '';
+    const jsonText = stripJsonFences(rawText);
+    return { data: JSON.parse(jsonText) as T, model };
   }
 
-  const payload = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  const rawText = payload.choices?.[0]?.message?.content ?? '';
-  const jsonText = stripJsonFences(rawText);
-  return { data: JSON.parse(jsonText) as T, model };
+  throw new Error(lastError);
 }
 
 export async function invokeStructuredAi<T>(

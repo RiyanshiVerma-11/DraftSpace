@@ -143,10 +143,12 @@ export const VastuInfoPanel: React.FC<{
       data-vastu-popover={mode === 'popover' ? 'true' : undefined}
       onWheel={(e) => e.stopPropagation()}
       onTouchMove={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onCopy={(e) => e.stopPropagation()}
       className={
         mode === 'popover'
-          ? 'w-[360px] max-h-[72vh] overflow-y-auto overscroll-contain rounded-2xl border-2 border-slate-300 bg-white p-4 shadow-2xl text-slate-900'
-          : 'rounded-xl border border-slate-300 bg-white p-3.5 text-slate-900'
+          ? 'select-text w-[360px] max-h-[72vh] overflow-y-auto overscroll-contain rounded-2xl border-2 border-slate-300 bg-white p-4 shadow-2xl text-slate-900'
+          : 'select-text rounded-xl border border-slate-300 bg-white p-3.5 text-slate-900'
       }
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
