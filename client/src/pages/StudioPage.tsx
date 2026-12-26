@@ -15,6 +15,7 @@ import { ShareModal } from '../components/studio/ShareModal.tsx';
 import { ShortcutsModal } from '../components/studio/ShortcutsModal.tsx';
 import { StudioHeader } from '../components/studio/StudioHeader.tsx';
 import { ToolRail } from '../components/studio/ToolRail.tsx';
+import { BudgetSliderBar } from '../components/studio/BudgetSliderBar.tsx';
 import { VastuChatbotWidget } from '../components/studio/VastuChatbotWidget.tsx';
 import { PlotSetupWizard } from '../components/wizard/PlotSetupWizard.tsx';
 import { toMm } from '../core/units.ts';
@@ -358,6 +359,7 @@ export const StudioPage: React.FC = () => {
 
       {helpOpen && <ShortcutsModal onClose={() => setHelpOpen(false)} />}
 
+      <BudgetSliderBar />
       <VastuChatbotWidget />
     </div>
   );

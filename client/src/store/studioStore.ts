@@ -23,6 +23,10 @@ import type {
 } from '../types/floorplan.ts';
 import { generateAutoFurnishForRoom } from '../core/autoFurnish.ts';
 import {
+  computeFinishTierMaterials,
+  type FinishTierId,
+} from '../core/budgetOptimizer.ts';
+import {
   closestPointOnSegment,
   dist,
   lerp,
@@ -227,6 +231,7 @@ interface StudioState {
     roomId: string,
     mode: RoomContentTransformMode
   ) => boolean;
+  applyFinishTier: (tierId: FinishTierId) => void;
 
   showVastuGrid: boolean;
   showMepLayer: boolean;
@@ -1772,6 +1777,23 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         swapPickSourceRoomId: null,
         selectedMepId: null,
         selectedMepRunId: null,
+        saveStatus: 'dirty',
+      };
+    }),
+
+  applyFinishTier: (tierId) =>
+    set((s) => {
+      if (!s.project) return s;
+      const nextMats = computeFinishTierMaterials(s.project, tierId);
+      const updated = applyFloorPatch(s.project, {
+        rooms: nextMats.rooms,
+        walls: nextMats.walls,
+        furniture: nextMats.furniture,
+      });
+      return {
+        past: [...s.past.slice(-39), takeSnapshot(s.project)],
+        future: [],
+        project: updated,
         saveStatus: 'dirty',
       };
     }),
