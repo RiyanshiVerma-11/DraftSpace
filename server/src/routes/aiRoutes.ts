@@ -451,3 +451,105 @@ Return ONLY valid JSON:
     res.status(status).json({ error: msg });
   }
 });
+
+aiRouter.post('/render-room', async (req: AuthenticatedRequest, res: Response) => {
+  const { imageDataUrl, stylePreset, roomName } = req.body as {
+    imageDataUrl?: string;
+    stylePreset?: string;
+    roomName?: string;
+  };
+  if (!imageDataUrl || typeof imageDataUrl !== 'string') {
+    res.status(400).json({ error: '3D viewport imageDataUrl is required.' });
+    return;
+  }
+
+  const creds = resolveAiCredentials(req.headers);
+  if (!creds.geminiKey) {
+    res.status(400).json({
+      error:
+        'GEMINI_API_KEY is required for photorealistic AI rendering. Add a Gemini key in AI Settings.',
+    });
+    return;
+  }
+
+  const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!match) {
+    res.status(400).json({ error: 'Invalid imageDataUrl format.' });
+    return;
+  }
+
+  const preset = stylePreset || 'Indian Modern';
+  const prompt = `Transform this exact 3D architectural floor-plan viewport into a photorealistic, magazine-quality interior photograph in the "${preset}" style for a "${roomName || 'residential home'}" in India.
+STRICTLY preserve the exact wall positions, door/window openings, camera perspective, and furniture layout. Add realistic daylight, warm ambient lighting, rich textures, plants, and crisp shadows. No text or watermarks.`;
+
+  const models = [
+    'gemini-2.5-flash-image-preview',
+    'gemini-2.0-flash-exp-image-generation',
+    'gemini-2.0-flash-preview-image-generation',
+  ];
+
+  let lastError = 'AI image rendering failed.';
+  for (const model of models) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+        creds.geminiKey
+      )}`;
+      const apiRes = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: prompt },
+                { inlineData: { mimeType: match[1], data: match[2] } },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ['TEXT', 'IMAGE'],
+          },
+        }),
+      });
+
+      if (!apiRes.ok) {
+        const errBody = (await apiRes.json().catch(() => ({}))) as {
+          error?: { message?: string };
+        };
+        lastError = errBody.error?.message || `Gemini Image HTTP ${apiRes.status}`;
+        if (apiRes.status === 404 || apiRes.status === 429 || apiRes.status >= 500) {
+          continue;
+        }
+        res.status(502).json({ error: lastError });
+        return;
+      }
+
+      const payload = (await apiRes.json()) as {
+        candidates?: Array<{
+          content?: {
+            parts?: Array<{
+              inlineData?: { mimeType?: string; data?: string };
+            }>;
+          };
+        }>;
+      };
+      const imgPart = payload.candidates?.[0]?.content?.parts?.find(
+        (p) => p.inlineData?.data
+      );
+      if (imgPart?.inlineData?.data) {
+        const mime = imgPart.inlineData.mimeType || 'image/png';
+        res.json({
+          imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
+          model,
+        });
+        return;
+      }
+      lastError = 'Model returned no image output. Please try another style or retry.';
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : 'Render request failed';
+    }
+  }
+
+  res.status(502).json({ error: lastError });
+});

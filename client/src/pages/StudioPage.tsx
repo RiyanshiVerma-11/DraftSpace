@@ -16,6 +16,10 @@ import { ShortcutsModal } from '../components/studio/ShortcutsModal.tsx';
 import { StudioHeader } from '../components/studio/StudioHeader.tsx';
 import { ToolRail } from '../components/studio/ToolRail.tsx';
 import { BudgetSliderBar } from '../components/studio/BudgetSliderBar.tsx';
+import { NbcComplianceDock } from '../components/studio/NbcComplianceDock.tsx';
+import { PhysicsHeatmapDock } from '../components/studio/PhysicsHeatmapDock.tsx';
+import { ClientTourDock } from '../components/studio/ClientTourDock.tsx';
+import { AiRenderDock } from '../components/studio/AiRenderModal.tsx';
 import { VastuChatbotWidget } from '../components/studio/VastuChatbotWidget.tsx';
 import { PlotSetupWizard } from '../components/wizard/PlotSetupWizard.tsx';
 import { toMm } from '../core/units.ts';
@@ -360,6 +364,10 @@ export const StudioPage: React.FC = () => {
       {helpOpen && <ShortcutsModal onClose={() => setHelpOpen(false)} />}
 
       <BudgetSliderBar />
+      <NbcComplianceDock />
+      <PhysicsHeatmapDock />
+      <ClientTourDock />
+      <AiRenderDock />
       <VastuChatbotWidget />
     </div>
   );

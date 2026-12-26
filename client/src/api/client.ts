@@ -301,6 +301,17 @@ export const aiApi = {
       body: JSON.stringify(payload),
     });
   },
+  renderRoom(payload: {
+    imageDataUrl: string;
+    stylePreset: string;
+    roomName?: string;
+  }) {
+    return request<{ imageDataUrl: string; model: string }>('/ai/render-room', {
+      method: 'POST',
+      headers: getAiHeaders(),
+      body: JSON.stringify(payload),
+    });
+  },
 };
 
 export interface AiVastuConsultResponse {
