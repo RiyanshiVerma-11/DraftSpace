@@ -48,6 +48,7 @@ const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_PATH = path.join(DATA_DIR, 'db.json');
 
 let dbCache: DatabaseSchema | null = null;
+let inMemoryOnly = false;
 
 function buildSeedDatabase(): DatabaseSchema {
   const demoUserId = 'user-demo-draftspace';
@@ -279,14 +280,18 @@ function loadDb(): DatabaseSchema {
 }
 
 function saveDb(db: DatabaseSchema): void {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
   dbCache = db;
+  if (inMemoryOnly || process.env.NODE_ENV === 'test' || process.env.VITEST === 'true') {
+    return;
+  }
+  fs.mkdirSync(DATA_DIR, { recursive: true });
   const tmpPath = `${DB_PATH}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf-8');
   fs.renameSync(tmpPath, DB_PATH);
 }
 
 export function resetDbForTesting(): void {
+  inMemoryOnly = true;
   dbCache = buildSeedDatabase();
 }
 
