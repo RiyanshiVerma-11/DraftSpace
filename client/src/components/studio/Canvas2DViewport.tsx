@@ -431,6 +431,12 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
     if (!el) return;
 
     const onWheel = (e: WheelEvent) => {
+      // Let interactive overlays (like the Vastu Guide popover) scroll natively
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-vastu-popover="true"]')) {
+        return;
+      }
+
       e.preventDefault();
       e.stopPropagation();
 
@@ -2695,7 +2701,7 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
               </button>
             )}
             {isOpen && (
-              <div className="absolute right-5 top-14 z-40">
+              <div className="absolute right-8 top-14 z-40">
                 <VastuInfoPanel
                   room={selRoom}
                   project={project}
