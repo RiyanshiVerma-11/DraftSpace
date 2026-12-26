@@ -87,9 +87,9 @@ export const AiRenderDock: React.FC = () => {
         type="button"
         onClick={openAndCapture}
         title="Turn current 3D view into a photorealistic AI render with Before/After slider"
-        className="fixed left-[516px] bottom-5 z-40 inline-flex items-center gap-1.5 rounded-full border-2 border-white bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-xl hover:bg-amber-700 hover:scale-105 transition-transform cursor-pointer"
+        className="fixed left-[430px] bottom-4 z-40 inline-flex items-center gap-1 rounded-full border border-white bg-amber-600 px-2.5 py-1 text-[10.5px] font-bold text-white shadow-md hover:bg-amber-700 hover:scale-105 transition-transform cursor-pointer"
       >
-        <Camera className="h-3.5 w-3.5" />
+        <Camera className="h-3 w-3" />
         <span>AI Render</span>
       </button>
 

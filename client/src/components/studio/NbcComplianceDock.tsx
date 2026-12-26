@@ -38,14 +38,14 @@ export const NbcComplianceDock: React.FC = () => {
       data-vastu-popover="true"
       onWheel={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
-      className="fixed left-40 bottom-5 z-40 select-text"
+      className="fixed left-[136px] bottom-4 z-40 select-text"
     >
       {!open ? (
         <button
           type="button"
           onClick={() => setOpen(true)}
           title="NBC India 2016 Compliance Auditor — min room sizes, ventilation, coverage & FAR"
-          className={`inline-flex items-center gap-1.5 rounded-full border-2 border-white px-3.5 py-2 text-xs font-bold text-white shadow-xl hover:scale-105 transition-transform cursor-pointer ${
+          className={`inline-flex items-center gap-1 rounded-full border border-white px-2.5 py-1 text-[10.5px] font-bold text-white shadow-md hover:scale-105 transition-transform cursor-pointer ${
             report.status === 'pass'
               ? 'bg-emerald-700 hover:bg-emerald-800'
               : report.status === 'warn'
@@ -53,7 +53,7 @@ export const NbcComplianceDock: React.FC = () => {
                 : 'bg-rose-700 hover:bg-rose-800'
           }`}
         >
-          <ShieldCheck className="h-3.5 w-3.5" />
+          <ShieldCheck className="h-3 w-3" />
           <span>NBC · {report.overallScore}%</span>
         </button>
       ) : (

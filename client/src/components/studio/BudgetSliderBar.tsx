@@ -55,16 +55,16 @@ export const BudgetSliderBar: React.FC = () => {
       data-vastu-popover="true"
       onWheel={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
-      className="fixed left-4 bottom-5 z-40 select-text"
+      className="fixed left-3 bottom-4 z-40 select-text"
     >
       {!open ? (
         <button
           type="button"
           onClick={() => setOpen(true)}
           title="Live Budget-to-Design Slider — drag budget to morph 3D finishes live"
-          className="inline-flex items-center gap-1.5 rounded-full border-2 border-white bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white shadow-xl hover:bg-emerald-800 hover:scale-105 transition-transform cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-full border border-white bg-emerald-700 px-2.5 py-1 text-[10.5px] font-bold text-white shadow-md hover:bg-emerald-800 hover:scale-105 transition-transform cursor-pointer"
         >
-          <IndianRupee className="h-3.5 w-3.5" />
+          <IndianRupee className="h-3 w-3" />
           <span>Budget · {formatInrLakhs(effectiveTarget)}</span>
         </button>
       ) : (

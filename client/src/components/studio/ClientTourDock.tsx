@@ -77,16 +77,16 @@ export const ClientTourDock: React.FC = () => {
       data-vastu-popover="true"
       onWheel={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
-      className="fixed left-[396px] bottom-5 z-40 select-text"
+      className="fixed left-[334px] bottom-4 z-40 select-text"
     >
       {!active ? (
         <button
           type="button"
           onClick={startTour}
           title="Start Auto-Narrated Client Tour (uses free browser voiceover)"
-          className="inline-flex items-center gap-1.5 rounded-full border-2 border-white bg-violet-700 px-3.5 py-2 text-xs font-bold text-white shadow-xl hover:bg-violet-800 hover:scale-105 transition-transform cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-full border border-white bg-violet-700 px-2.5 py-1 text-[10.5px] font-bold text-white shadow-md hover:bg-violet-800 hover:scale-105 transition-transform cursor-pointer"
         >
-          <Play className="h-3.5 w-3.5 fill-white" />
+          <Play className="h-3 w-3 fill-white" />
           <span>Client Tour</span>
         </button>
       ) : (

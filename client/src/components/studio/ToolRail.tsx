@@ -171,7 +171,7 @@ export const ToolRail: React.FC<ToolRailProps> = ({
   return (
     <div className="flex shrink-0 border-r border-slate-200 bg-white">
       {/* Primary Vertical Rail */}
-      <aside className="flex w-[68px] flex-col items-center gap-1 overflow-y-auto border-r border-slate-200 bg-slate-50 py-2.5">
+      <aside className="flex w-[56px] flex-col items-center gap-0.5 overflow-y-auto border-r border-slate-200 bg-slate-50 py-2">
         {TOOLS.map((t) => {
           const Icon = t.icon;
           const active = activeTool === t.id;
@@ -181,14 +181,14 @@ export const ToolRail: React.FC<ToolRailProps> = ({
               type="button"
               onClick={() => setTool(t.id)}
               title={`${t.label} (${t.shortcut})`}
-              className={`flex w-14 flex-col items-center gap-1 rounded-xl py-1.5 text-[10px] font-semibold transition ${
+              className={`flex w-12 flex-col items-center gap-0.5 rounded-lg py-1 text-[9px] leading-tight font-semibold transition ${
                 active
                   ? 'bg-blue-600 text-white shadow-xs'
                   : 'text-slate-600 hover:bg-white hover:text-slate-900'
               }`}
             >
-              <Icon className="h-4 w-4" />
-              <span>{t.label}</span>
+              <Icon className="h-3.5 w-3.5" />
+              <span className="truncate max-w-full px-0.5">{t.label}</span>
             </button>
           );
         })}
