@@ -191,6 +191,8 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
     targetName: string;
   } | null>(null);
   const [vastuPopoverRoomId, setVastuPopoverRoomId] = useState<string | null>(null);
+  const [hintExpandedId, setHintExpandedId] = useState<string | null>(null);
+  const [hintLang, setHintLang] = useState<'en' | 'hinglish'>('hinglish');
   const roomHoldTimerRef = useRef<number | null>(null);
 
   // Blueprint image cache + calibration state
@@ -2714,24 +2716,80 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
         );
       })()}
 
-      {/* Live Vastu Micro-Hint Pill for Selected Bed / WC / Wardrobe / Mandir / Hob / Stairs */}
+      {/* Clickable Live Vastu Micro-Hint Pill + Explanation Card */}
       {(() => {
         if (!selectedFurnitureId || roomSwapDrag) return null;
         const item = project.furniture.find((f) => f.id === selectedFurnitureId);
         if (!item) return null;
         const hint = getLivePlacementVastuHint(item, project);
         if (!hint) return null;
+        const isExpanded = hintExpandedId === item.id;
         const pillClass =
           hint.status === 'ideal'
-            ? 'border-emerald-200 bg-emerald-50/95 text-emerald-800'
+            ? 'border-emerald-400 bg-emerald-50 text-emerald-950 hover:bg-emerald-100'
             : hint.status === 'neutral'
-              ? 'border-amber-200 bg-amber-50/95 text-amber-800'
-              : 'border-rose-200 bg-rose-50/95 text-rose-800';
+              ? 'border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100'
+              : 'border-rose-400 bg-rose-50 text-rose-950 hover:bg-rose-100';
         return (
           <div
-            className={`pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full border px-3 py-1 text-[11px] font-semibold shadow-md backdrop-blur-xs ${pillClass}`}
+            data-vastu-popover="true"
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+            className="absolute top-3 left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-1.5 select-text"
           >
-            Vastu · {hint.labelEn}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setHintExpandedId(isExpanded ? null : item.id);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-full border-2 px-3 py-1 text-xs font-bold shadow-md cursor-pointer transition-colors ${pillClass}`}
+              title="Click for full Vastu explanation"
+            >
+              <span>Vastu · {hintLang === 'hinglish' ? hint.labelHinglish : hint.labelEn}</span>
+              <Info className="h-3.5 w-3.5 shrink-0" />
+            </button>
+
+            {isExpanded && (
+              <div className="w-[330px] max-w-[calc(100vw-32px)] rounded-xl border-2 border-slate-300 bg-white p-3 text-xs text-slate-900 shadow-2xl">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-950">
+                    {item.name} · Vastu Explanation
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setHintLang((prev) => (prev === 'hinglish' ? 'en' : 'hinglish'))
+                      }
+                      className="rounded border border-slate-400 bg-slate-50 px-1.5 py-0.5 text-[10px] font-bold text-slate-900 hover:bg-slate-200 cursor-pointer"
+                    >
+                      {hintLang === 'hinglish' ? 'EN' : 'Hinglish'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHintExpandedId(null)}
+                      className="rounded p-0.5 text-slate-700 hover:bg-slate-200 cursor-pointer"
+                      aria-label="Close explanation"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-800">
+                  <div>
+                    <strong className="text-slate-950">Now:</strong> {hint.currentDir}
+                  </div>
+                  <div className="mt-0.5">
+                    <strong className="text-emerald-900">Ideal:</strong> {hint.idealDir}
+                  </div>
+                </div>
+                <p className="mt-2 text-xs font-medium leading-relaxed text-slate-800">
+                  {hintLang === 'hinglish' ? hint.tipHinglish : hint.tipEn}
+                </p>
+              </div>
+            )}
           </div>
         );
       })()}

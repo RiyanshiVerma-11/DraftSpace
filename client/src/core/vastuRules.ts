@@ -85,6 +85,11 @@ export interface LiveVastuHint {
   labelEn: string;
   labelHinglish: string;
   direction: string;
+  currentDir: string;
+  idealDir: string;
+  tipEn: string;
+  tipHinglish: string;
+  zone: CompassZone8;
 }
 
 const SANSKRIT_ZONE_MAP: Record<CompassZone8, string> = {
@@ -413,16 +418,22 @@ export function evaluateFurnitureVastu(
       status,
       currentDir: `Zone: ${zone} · Worshipper faces: ${sem.dir}`,
       idealDir: 'Zone: North-East · Worshipper faces: East or North',
-      tipEn: badZone
-        ? `Puja Mandir in ${zone} is not ideal. Shift toward North-East (Ishanya) and orient so you face East or North.`
-        : goodZone && goodFace
-          ? `Auspicious placement in ${zone} with worshipper facing ${sem.dir}. Never place directly under stairs or sharing a WC wall.`
-          : `Prefer North-East (Ishanya) corner and rotate Mandir so you face East or North while praying.`,
-      tipHinglish: badZone
-        ? `${zone} mein Mandir ideal nahi hai. Ise North-East (Ishanya) mein rakhein aur chehra East ya North rakhein.`
-        : goodZone && goodFace
-          ? `Shubh! ${zone} corner mein Mandir aur pooja karte waqt ${sem.dir} mukh bahut accha hai.`
-          : `Mandir ko North-East mein rakhein aur rotate karke pooja ke waqt East ya North face karein.`,
+      tipEn:
+        badZone && goodFace
+          ? `Facing ${sem.dir} while praying is great! The warning is only because the Mandir is in the ${zone} zone — shifting it toward North-East (Ishanya) is best.`
+          : badZone
+            ? `Puja Mandir in ${zone} is not ideal. Shift toward North-East (Ishanya) and orient so you face East or North.`
+            : goodZone && goodFace
+              ? `Auspicious placement in ${zone} with worshipper facing ${sem.dir}. Never place directly under stairs or sharing a WC wall.`
+              : `Prefer North-East (Ishanya) corner and rotate Mandir so you face East or North while praying.`,
+      tipHinglish:
+        badZone && goodFace
+          ? `Pooja ke waqt ${sem.dir} ki taraf mukh bilkul sahi hai! Warning sirf isliye hai kyunki Mandir ${zone} zone mein hai — ise North-East (Ishanya) corner mein shift karna best maana jaata hai.`
+          : badZone
+            ? `${zone} mein Mandir ideal nahi hai. Ise North-East (Ishanya) mein rakhein aur chehra East ya North rakhein.`
+            : goodZone && goodFace
+              ? `Shubh! ${zone} corner mein Mandir aur pooja karte waqt ${sem.dir} mukh bahut accha hai.`
+              : `Mandir ko North-East mein rakhein aur rotate karke pooja ke waqt East ya North face karein.`,
     };
   }
 
@@ -498,13 +509,36 @@ export function getLivePlacementVastuHint(
   const check = evaluateFurnitureVastu(item, project, null);
   if (!check) return null;
   const sem = getFurnitureSemanticDirection(item, project);
+  const zone = getCompassZoneForPoint({ x: item.x, y: item.y }, project);
   const symbol =
     check.status === 'ideal' ? '✓' : check.status === 'warning' ? '⚠' : '•';
+
+  // Make it crystal clear when warning is due to ZONE rather than facing direction
+  const isFacingOkForZoneItem =
+    (sem.kind === 'puja' && (sem.dir === 'East' || sem.dir === 'North')) ||
+    (sem.kind === 'toilet' && (sem.dir === 'North' || sem.dir === 'South')) ||
+    (sem.kind === 'stove' && sem.dir === 'East');
+
+  const labelEn =
+    check.status === 'warning' && isFacingOkForZoneItem
+      ? `${symbol} Facing: ${sem.dir} (OK) · Zone: ${zone} (Adjust)`
+      : `${symbol} ${sem.roleLabelEn}: ${sem.dir} (${check.status === 'ideal' ? 'Ideal' : check.status === 'warning' ? 'Adjust' : 'OK'})`;
+
+  const labelHinglish =
+    check.status === 'warning' && isFacingOkForZoneItem
+      ? `${symbol} Mukh: ${sem.dir} (Sahi) · Zone: ${zone} (Badlein)`
+      : `${symbol} ${sem.roleLabelHinglish}: ${sem.dir} (${check.status === 'ideal' ? 'Shubh' : check.status === 'warning' ? 'Badlein' : 'Theek'})`;
+
   return {
     status: check.status,
     direction: sem.dir,
-    labelEn: `${symbol} ${sem.roleLabelEn}: ${sem.dir} (${check.status === 'ideal' ? 'Ideal' : check.status === 'warning' ? 'Adjust' : 'OK'})`,
-    labelHinglish: `${symbol} ${sem.roleLabelHinglish}: ${sem.dir} (${check.status === 'ideal' ? 'Shubh' : check.status === 'warning' ? 'Badlein' : 'Theek'})`,
+    currentDir: check.currentDir,
+    idealDir: check.idealDir,
+    tipEn: check.tipEn,
+    tipHinglish: check.tipHinglish,
+    zone,
+    labelEn,
+    labelHinglish,
   };
 }
 
