@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Compass,
   CopyPlus,
-  ExternalLink,
   History,
   Info,
   Loader2,
@@ -14,9 +13,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
-import { aiApi, projectsApi, type AiVastuConsultResponse } from '../../api/client';
-import { applyDeterministicVastuFixesOnCopy, type VastuFixChange } from '../../core/vastuAutoFix';
+import { aiApi, type AiVastuConsultResponse } from '../../api/client';
+import { applyDeterministicVastuFixesOnCopy } from '../../core/vastuAutoFix';
+import { VastuCompareModal } from './VastuCompareModal';
 import {
   buildRoomVastuReport,
   getCompassZoneForPoint,
@@ -105,7 +104,6 @@ export const VastuInfoPanel: React.FC<{
   mode?: 'inline' | 'popover';
   onClose?: () => void;
 }> = ({ room, project, mode = 'inline', onClose }) => {
-  const navigate = useNavigate();
   const [lang, setLang] = useState<VastuLanguage>('en');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -115,24 +113,21 @@ export const VastuInfoPanel: React.FC<{
   );
   const [showSaved, setShowSaved] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
-  const [applyingCopy, setApplyingCopy] = useState(false);
-  const [copyOutcome, setCopyOutcome] = useState<{
-    newProjectId: string;
-    newProjectName: string;
-    beforeScore: number;
-    afterScore: number;
-    changes: VastuFixChange[];
-  } | null>(null);
+  const [compareOpen, setCompareOpen] = useState(false);
 
   const report = useMemo(
     () => buildRoomVastuReport(room, project),
     [room, project]
   );
 
-  // Preview whether safe deterministic fixes exist for this room
+  // Preview safe deterministic fixes across this room and the whole house
   const fixPreview = useMemo(
     () => applyDeterministicVastuFixesOnCopy(project, room.id),
     [project, room.id]
+  );
+  const houseFixPreview = useMemo(
+    () => applyDeterministicVastuFixesOnCopy(project),
+    [project]
   );
 
   const houseRoomsContext = useMemo(
@@ -229,44 +224,6 @@ export const VastuInfoPanel: React.FC<{
     const next = savedReports.filter((r) => r.id !== id);
     setSavedReports(next);
     persistSavedReports(project.id, next);
-  }
-
-  async function handleApplyFixesOnCopy() {
-    if (fixPreview.changes.length === 0) return;
-    setApplyingCopy(true);
-    setError(null);
-    try {
-      const fixed = fixPreview.fixedProject;
-      const created = await projectsApi.create({
-        name: fixed.name,
-        config: fixed.config,
-        walls: fixed.walls,
-        openings: fixed.openings,
-        rooms: fixed.rooms,
-        furniture: fixed.furniture,
-        pillars: fixed.pillars,
-        underlay: fixed.underlay,
-        mepItems: fixed.mepItems,
-        mepRuns: fixed.mepRuns,
-        floors: fixed.floors,
-        activeFloorIndex: fixed.activeFloorIndex,
-      });
-      setCopyOutcome({
-        newProjectId: created.project.id,
-        newProjectName: created.project.name,
-        beforeScore: fixPreview.beforeScore,
-        afterScore: fixPreview.afterScore,
-        changes: fixPreview.changes,
-      });
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Could not create Vastu copy project.'
-      );
-    } finally {
-      setApplyingCopy(false);
-    }
   }
 
   return (
@@ -416,70 +373,43 @@ export const VastuInfoPanel: React.FC<{
         ))}
       </div>
 
-      {/* Safe-Copy Deterministic Auto-Fix Button */}
-      {fixPreview.changes.length > 0 && (
+      {/* Safe-Copy Side-by-Side Split Compare Button */}
+      {houseFixPreview.changes.length > 0 && (
         <div className="mt-3 rounded-xl border border-emerald-300 bg-emerald-50 p-2.5">
           <div className="text-[11px] font-bold text-emerald-950">
-            {lang === 'en'
-              ? `${fixPreview.changes.length} safe orientation fix(es) available`
-              : `${fixPreview.changes.length} safe rotation fix available`}
+            {fixPreview.changes.length > 0
+              ? lang === 'en'
+                ? `${fixPreview.changes.length} fix(es) in this room (${houseFixPreview.changes.length} in whole house)`
+                : `Is room mein ${fixPreview.changes.length} fix (poore ghar mein ${houseFixPreview.changes.length})`
+              : lang === 'en'
+                ? `${houseFixPreview.changes.length} fix(es) available across the house`
+                : `Poore ghar mein ${houseFixPreview.changes.length} safe fix available`}
           </div>
           <p className="mt-0.5 text-[11px] text-emerald-900">
             {lang === 'en'
-              ? `Creates a separate copy (your original stays untouched). Score: ${fixPreview.beforeScore} → ${fixPreview.afterScore}/100.`
-              : `Original plan safe rahega — alag copy banegi. Score: ${fixPreview.beforeScore} → ${fixPreview.afterScore}/100.`}
+              ? `Opens side-by-side split view: your Original on the left, Vastu Copy on the right with changed items highlighted.`
+              : `Side-by-side split view khulega: left mein aapka Original, right mein Vastu Copy highlight ke saath.`}
           </p>
           <button
             type="button"
-            onClick={handleApplyFixesOnCopy}
-            disabled={applyingCopy}
-            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
+            onClick={() => setCompareOpen(true)}
+            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 cursor-pointer"
           >
-            {applyingCopy ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <CopyPlus className="h-3.5 w-3.5" />
-            )}
+            <CopyPlus className="h-3.5 w-3.5" />
             {lang === 'en'
-              ? 'Apply Fixes on Safe Copy'
-              : 'Safe Copy par Apply Karein'}
+              ? 'Compare & Apply on Split Copy'
+              : 'Split View mein Compare & Apply'}
           </button>
         </div>
       )}
 
-      {copyOutcome && (
-        <div className="mt-2.5 rounded-xl border-2 border-emerald-400 bg-white p-3 text-xs">
-          <div className="font-bold text-emerald-900">
-            Created: {copyOutcome.newProjectName}
-          </div>
-          <div className="mt-0.5 font-semibold text-slate-800">
-            Score: {copyOutcome.beforeScore}/100 → {copyOutcome.afterScore}/100
-          </div>
-          <ul className="mt-1.5 list-disc pl-4 space-y-0.5 text-[11px] text-slate-800">
-            {copyOutcome.changes.map((c) => (
-              <li key={c.itemId}>
-                <strong>{c.itemName}:</strong> {c.fromDesc} → {c.toDesc}
-              </li>
-            ))}
-          </ul>
-          <div className="mt-2 flex gap-2">
-            <button
-              type="button"
-              onClick={() => navigate(`/studio/${copyOutcome.newProjectId}`)}
-              className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-800 cursor-pointer"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              Open Vastu Copy
-            </button>
-            <button
-              type="button"
-              onClick={() => setCopyOutcome(null)}
-              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px] font-bold text-slate-800 hover:bg-slate-100 cursor-pointer"
-            >
-              Keep Original
-            </button>
-          </div>
-        </div>
+      {compareOpen && (
+        <VastuCompareModal
+          originalProject={project}
+          targetRoomId={fixPreview.changes.length > 0 ? room.id : undefined}
+          targetRoomName={room.name}
+          onClose={() => setCompareOpen(false)}
+        />
       )}
 
       {/* Ideal Room Checklist */}
