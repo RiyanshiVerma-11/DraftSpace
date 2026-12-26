@@ -33,6 +33,11 @@ import {
 import { generateBoundaryWalls } from '../core/plotGenerator.ts';
 import { detectRooms, getRoomFill } from '../core/roomDetector.ts';
 import { resizeRoomByDimensions } from '../core/roomResize.ts';
+import {
+  swapRoomsInFloor,
+  transformRoomContentsInPlace,
+  type RoomContentTransformMode,
+} from '../core/roomSwap.ts';
 import { createWallId } from '../core/shapes.ts';
 import {
   addShapeWallsWithMerge,
@@ -101,6 +106,7 @@ interface StudioState {
   selectedFurnitureId: string | null;
   selectedRoomId: string | null;
   selectedPillarId: string | null;
+  swapPickSourceRoomId: string | null;
 
   viewMode: '2d' | 'split' | '3d';
   showAllFloors3D: boolean;
@@ -141,6 +147,7 @@ interface StudioState {
   selectRoom: (id: string | null) => void;
   selectPillar: (id: string | null) => void;
   clearSelection: () => void;
+  setSwapPickSourceRoomId: (id: string | null) => void;
 
   setSaveStatus: (status: StudioState['saveStatus']) => void;
   renameProject: (name: string) => void;
@@ -171,6 +178,13 @@ interface StudioState {
   deleteWall: (wallId: string) => void;
 
   addOpening: (opening: Omit<Opening, 'id'>) => void;
+  previewMoveOpening: (id: string, wallId: string, offsetRatio: number) => void;
+  commitOpeningMove: (
+    id: string,
+    origOpening: Opening,
+    nextWallId: string,
+    nextOffsetRatio: number
+  ) => void;
   updateOpening: (id: string, patch: Partial<Opening>) => void;
   deleteOpening: (id: string) => void;
 
@@ -207,6 +221,11 @@ interface StudioState {
   resizeRoomDimensions: (
     id: string,
     target: { widthMm?: number; heightMm?: number }
+  ) => boolean;
+  swapRooms: (sourceRoomId: string, targetRoomId: string) => boolean;
+  transformRoomContents: (
+    roomId: string,
+    mode: RoomContentTransformMode
   ) => boolean;
 
   showVastuGrid: boolean;
@@ -376,6 +395,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   selectedFurnitureId: null,
   selectedRoomId: null,
   selectedPillarId: null,
+  swapPickSourceRoomId: null,
   selectedMepId: null,
   selectedMepRunId: null,
 
@@ -432,6 +452,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       selectedFurnitureId: null,
       selectedRoomId: null,
       selectedPillarId: null,
+      swapPickSourceRoomId: null,
       selectedMepId: null,
       selectedMepRunId: null,
       calibratingBlueprint: false,
@@ -470,7 +491,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set({ camera: { panX, panY, zoomPxPerMm: zoom } });
   },
 
-  setTool: (activeTool) => set({ activeTool, calibratingBlueprint: false }),
+  setTool: (activeTool) =>
+    set({
+      activeTool,
+      calibratingBlueprint: false,
+      swapPickSourceRoomId: null,
+    }),
   setDrawWallRole: (drawWallRole) => set({ drawWallRole }),
   setWallChainMode: (wallChainMode) => set({ wallChainMode }),
   setCustomDrawThicknessMm: (customDrawThicknessMm) =>
@@ -516,6 +542,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       selectedFurnitureId: null,
       selectedRoomId: null,
       selectedPillarId: null,
+      swapPickSourceRoomId: null,
     }),
   selectOpening: (id) =>
     set({
@@ -524,6 +551,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       selectedFurnitureId: null,
       selectedRoomId: null,
       selectedPillarId: null,
+      swapPickSourceRoomId: null,
     }),
   selectFurniture: (id) =>
     set({
@@ -532,6 +560,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       selectedFurnitureId: id,
       selectedRoomId: null,
       selectedPillarId: null,
+      swapPickSourceRoomId: null,
     }),
   selectRoom: (id) =>
     set({
@@ -540,6 +569,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       selectedFurnitureId: null,
       selectedRoomId: id,
       selectedPillarId: null,
+      swapPickSourceRoomId: null,
     }),
   selectPillar: (id) =>
     set({
@@ -548,6 +578,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       selectedFurnitureId: null,
       selectedRoomId: null,
       selectedPillarId: id,
+      swapPickSourceRoomId: null,
     }),
   clearSelection: () =>
     set({
@@ -556,7 +587,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       selectedFurnitureId: null,
       selectedRoomId: null,
       selectedPillarId: null,
+      swapPickSourceRoomId: null,
     }),
+  setSwapPickSourceRoomId: (swapPickSourceRoomId) =>
+    set({ swapPickSourceRoomId }),
 
   setSaveStatus: (saveStatus) => set({ saveStatus }),
 
@@ -821,6 +855,57 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         selectedPillarId: null,
         project: applyFloorPatch(s.project, {
           openings: [...s.project.openings, created],
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  previewMoveOpening: (id, wallId, offsetRatio) =>
+    set((s) => {
+      if (!s.project) return s;
+      return {
+        project: applyFloorPatch(s.project, {
+          openings: s.project.openings.map((o) =>
+            o.id === id ? { ...o, wallId, offsetRatio } : o
+          ),
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
+  commitOpeningMove: (id, origOpening, nextWallId, nextOffsetRatio) =>
+    set((s) => {
+      if (!s.project) return s;
+      const host = s.project.walls.find((w) => w.id === nextWallId);
+      const unchanged =
+        nextWallId === origOpening.wallId &&
+        Math.abs(nextOffsetRatio - origOpening.offsetRatio) < 1e-4;
+      if (!host || unchanged) {
+        return {
+          project: applyFloorPatch(s.project, {
+            openings: s.project.openings.map((o) =>
+              o.id === id ? origOpening : o
+            ),
+          }),
+        };
+      }
+
+      const preOpenings = s.project.openings.map((o) =>
+        o.id === id ? origOpening : o
+      );
+      const preProject = applyFloorPatch(s.project, { openings: preOpenings });
+      const nextPast = [...s.past.slice(-39), takeSnapshot(preProject)];
+
+      return {
+        past: nextPast,
+        future: [],
+        selectedOpeningId: id,
+        project: applyFloorPatch(s.project, {
+          openings: s.project.openings.map((o) =>
+            o.id === id
+              ? { ...origOpening, wallId: nextWallId, offsetRatio: nextOffsetRatio }
+              : o
+          ),
         }),
         saveStatus: 'dirty',
       };
@@ -1229,6 +1314,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         selectedFurnitureId: null,
         selectedRoomId: null,
         selectedPillarId: null,
+        swapPickSourceRoomId: null,
         selectedMepId: null,
         selectedMepRunId: null,
         project: {
@@ -1260,6 +1346,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         selectedFurnitureId: null,
         selectedRoomId: null,
         selectedPillarId: null,
+        swapPickSourceRoomId: null,
         selectedMepId: null,
         selectedMepRunId: null,
         project: {
@@ -1364,6 +1451,70 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       project: applyFloorPatch(s.project, {
         walls: res.walls,
         rooms: res.rooms,
+      }),
+      saveStatus: 'dirty',
+    });
+    return true;
+  },
+
+  swapRooms: (sourceRoomId, targetRoomId) => {
+    const s = get();
+    if (!s.project) return false;
+    const res = swapRoomsInFloor({
+      rooms: s.project.rooms,
+      walls: s.project.walls,
+      openings: s.project.openings,
+      furniture: s.project.furniture,
+      mepItems: s.project.mepItems ?? [],
+      mepRuns: s.project.mepRuns ?? [],
+      sourceRoomId,
+      targetRoomId,
+    });
+    if (!res.swapped) return false;
+    const hist = pushPast(s);
+    set({
+      ...hist,
+      selectedRoomId: targetRoomId,
+      selectedWallId: null,
+      selectedOpeningId: null,
+      selectedFurnitureId: null,
+      selectedPillarId: null,
+      selectedMepId: null,
+      selectedMepRunId: null,
+      swapPickSourceRoomId: null,
+      project: applyFloorPatch(s.project, {
+        rooms: res.rooms,
+        furniture: res.furniture,
+        mepItems: res.mepItems,
+        mepRuns: res.mepRuns,
+      }),
+      saveStatus: 'dirty',
+    });
+    return true;
+  },
+
+  transformRoomContents: (roomId, mode) => {
+    const s = get();
+    if (!s.project) return false;
+    const room = s.project.rooms.find((r) => r.id === roomId);
+    if (!room) return false;
+    const res = transformRoomContentsInPlace({
+      room,
+      walls: s.project.walls,
+      openings: s.project.openings,
+      furniture: s.project.furniture,
+      mepItems: s.project.mepItems ?? [],
+      mepRuns: s.project.mepRuns ?? [],
+      mode,
+    });
+    if (!res.changed) return false;
+    const hist = pushPast(s);
+    set({
+      ...hist,
+      project: applyFloorPatch(s.project, {
+        furniture: res.furniture,
+        mepItems: res.mepItems,
+        mepRuns: res.mepRuns,
       }),
       saveStatus: 'dirty',
     });
@@ -1594,6 +1745,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         selectedOpeningId: null,
         selectedFurnitureId: null,
         selectedPillarId: null,
+        swapPickSourceRoomId: null,
         selectedMepId: null,
         selectedMepRunId: null,
         saveStatus: 'dirty',
@@ -1617,6 +1769,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         selectedOpeningId: null,
         selectedFurnitureId: null,
         selectedPillarId: null,
+        swapPickSourceRoomId: null,
         selectedMepId: null,
         selectedMepRunId: null,
         saveStatus: 'dirty',

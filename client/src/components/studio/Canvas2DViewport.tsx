@@ -1,13 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronUp, LocateFixed, Maximize2, Minus, Plus } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  ChevronUp,
+  FlipHorizontal2,
+  FlipVertical2,
+  LocateFixed,
+  Maximize2,
+  Minus,
+  Plus,
+  RotateCw,
+  Undo2,
+  X,
+} from 'lucide-react';
 import {
   drawStairAssembly2D,
+  getRoomSwapHandleBoxPx,
   renderFloorPlan2D,
   screenToWorld,
   worldToScreen,
 } from '../../canvas/renderer2d.ts';
 import {
   findClosestWallForOpening,
+  findWallForOpeningDrag,
   hitTestProject,
 } from '../../canvas/hitTest.ts';
 import {
@@ -17,7 +31,14 @@ import {
   getProjectPlotBounds,
   getWorkspaceScrollBounds,
 } from '../../core/cameraMath.ts';
-import { angleDeg, dist, normalize, sub } from '../../core/geometry.ts';
+import {
+  angleDeg,
+  dist,
+  normalize,
+  pointInPolygon,
+  sub,
+} from '../../core/geometry.ts';
+import { previewSwapRoomsFurniture } from '../../core/roomSwap.ts';
 import { FURNITURE_CATALOG, OPENING_CATALOG } from '../../core/furnitureCatalog.ts';
 import {
   createLShapeWalls,
@@ -33,7 +54,7 @@ import {
 import { formatLength, fromMm, roundForUnit, toMm } from '../../core/units.ts';
 import { findSnapPoint, type SnapResult } from '../../core/wallOps.ts';
 import { projectPointOntoWall, useStudioStore } from '../../store/studioStore.ts';
-import type { Point2D, WallSegment } from '../../types/floorplan.ts';
+import type { Opening, Point2D, WallSegment } from '../../types/floorplan.ts';
 import { SunTimeControl } from './SunTimeControl.tsx';
 
 export interface ShapeStampDims {
@@ -83,6 +104,7 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
     selectedFurnitureId,
     selectedRoomId,
     selectedPillarId,
+    swapPickSourceRoomId,
     selectedMepId,
     selectedMepRunId,
     showVastuGrid,
@@ -102,6 +124,9 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
     selectMep,
     selectMepRun,
     clearSelection,
+    setSwapPickSourceRoomId,
+    swapRooms,
+    transformRoomContents,
     commitWall,
     commitShapeWalls,
     beginDragSnapshot,
@@ -109,6 +134,9 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
     previewMoveWallWhole,
     finalizeWallGeometryChange,
     addOpening,
+    previewMoveOpening,
+    commitOpeningMove,
+    updateOpening,
     addFurniture,
     previewMoveFurniture,
     updateFurniture,
@@ -132,9 +160,31 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
   } = useStudioStore();
 
   const [hoveredWallId, setHoveredWallId] = useState<string | null>(null);
+  const [hoveredOpeningId, setHoveredOpeningId] = useState<string | null>(null);
+  const [hoveredRoomId, setHoveredRoomId] = useState<string | null>(null);
+  const [hoveringSwapHandle, setHoveringSwapHandle] = useState(false);
   const [draggingWallId, setDraggingWallId] = useState<string | null>(null);
   const [pointerWorld, setPointerWorld] = useState<Point2D | null>(null);
   const [snapResult, setSnapResult] = useState<SnapResult | null>(null);
+  const [openingDragState, setOpeningDragState] = useState<{
+    opening: Opening;
+    hostWall: WallSegment | null;
+    tooShortWall: WallSegment | null;
+    pointerWorld: Point2D;
+    snappedToMidpoint: boolean;
+  } | null>(null);
+  const [roomSwapDrag, setRoomSwapDrag] = useState<{
+    sourceRoomId: string;
+    targetRoomId: string | null;
+    pointerWorld: Point2D;
+  } | null>(null);
+  const [lastSwapBanner, setLastSwapBanner] = useState<{
+    sourceRoomId: string;
+    targetRoomId: string;
+    sourceName: string;
+    targetName: string;
+  } | null>(null);
+  const roomHoldTimerRef = useRef<number | null>(null);
 
   // Blueprint image cache + calibration state
   const underlayImgRef = useRef<HTMLImageElement | null>(null);
@@ -235,8 +285,74 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
         origX: number;
         origY: number;
       }
+    | {
+        kind: 'opening';
+        openingId: string;
+        origOpening: Opening;
+        startClient: Point2D;
+        startedMove: boolean;
+      }
+    | {
+        kind: 'room-swap';
+        sourceRoomId: string;
+        startClient: Point2D;
+        pointerWorld: Point2D;
+        activated: boolean;
+        targetRoomId: string | null;
+      }
     | null
   >(null);
+
+  const clearRoomHoldTimer = () => {
+    if (roomHoldTimerRef.current !== null) {
+      window.clearTimeout(roomHoldTimerRef.current);
+      roomHoldTimerRef.current = null;
+    }
+  };
+
+  const executeRoomSwap = (sourceId: string, targetId: string) => {
+    const curProj = useStudioStore.getState().project;
+    const srcName =
+      curProj?.rooms.find((r) => r.id === sourceId)?.name ?? 'Room';
+    const dstName =
+      curProj?.rooms.find((r) => r.id === targetId)?.name ?? 'Room';
+    if (swapRooms(sourceId, targetId)) {
+      setLastSwapBanner({
+        sourceRoomId: sourceId,
+        targetRoomId: targetId,
+        sourceName: srcName,
+        targetName: dstName,
+      });
+    }
+  };
+
+  useEffect(() => {
+    const handleWindowMouseUp = () => {
+      clearRoomHoldTimer();
+      if (dragRef.current?.kind === 'room-swap') {
+        dragRef.current = null;
+        setRoomSwapDrag(null);
+      } else if (dragRef.current?.kind === 'opening') {
+        const d = dragRef.current;
+        dragRef.current = null;
+        setOpeningDragState(null);
+        if (d.startedMove) {
+          useStudioStore
+            .getState()
+            .previewMoveOpening(
+              d.openingId,
+              d.origOpening.wallId,
+              d.origOpening.offsetRatio
+            );
+        }
+      }
+    };
+    window.addEventListener('mouseup', handleWindowMouseUp);
+    return () => {
+      clearRoomHoldTimer();
+      window.removeEventListener('mouseup', handleWindowMouseUp);
+    };
+  }, []);
 
   const spaceHeldRef = useRef(false);
   const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({
@@ -362,6 +478,13 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
 
   // Reset active tool drafts when tool switches
   useEffect(() => {
+    clearRoomHoldTimer();
+    setRoomSwapDrag(null);
+    setOpeningDragState(null);
+    setHoveredRoomId(null);
+    setHoveredOpeningId(null);
+    setHoveringSwapHandle(false);
+    setLastSwapBanner(null);
     setWallStart(null);
     setTypedLengthBuf('');
     setShapeDragStart(null);
@@ -435,6 +558,24 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
       }
 
       if (e.key === 'Escape') {
+        clearRoomHoldTimer();
+        if (dragRef.current?.kind === 'room-swap') {
+          dragRef.current = null;
+        } else if (dragRef.current?.kind === 'opening') {
+          const d = dragRef.current;
+          dragRef.current = null;
+          if (d.startedMove) {
+            previewMoveOpening(
+              d.openingId,
+              d.origOpening.wallId,
+              d.origOpening.offsetRatio
+            );
+          }
+        }
+        setOpeningDragState(null);
+        setRoomSwapDrag(null);
+        setSwapPickSourceRoomId(null);
+        setLastSwapBanner(null);
         setWallStart(null);
         setTypedLengthBuf('');
         setShapeDragStart(null);
@@ -482,6 +623,20 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
               rotationDeg: (item.rotationDeg + 90) % 360,
             });
           }
+        } else if (selectedOpeningId && project) {
+          const op = project.openings.find((o) => o.id === selectedOpeningId);
+          if (op && !op.type.startsWith('window')) {
+            if (e.shiftKey) {
+              updateOpening(op.id, {
+                hingeSide: op.hingeSide === 'start' ? 'end' : 'start',
+              });
+            } else {
+              updateOpening(op.id, {
+                swingDirection:
+                  op.swingDirection === 'right' ? 'left' : 'right',
+              });
+            }
+          }
         }
       }
     };
@@ -523,6 +678,9 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
     redo,
     cycleShapeCorner,
     updateFurniture,
+    updateOpening,
+    previewMoveOpening,
+    setSwapPickSourceRoomId,
   ]);
 
   // Compute shape ghost walls & opening ghost for current pointer
@@ -715,6 +873,35 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
           ? project.floors[(project.activeFloorIndex ?? 0) - 1]
           : null;
 
+      let roomSwapOverlay:
+        | {
+            sourceRoomId: string;
+            targetRoomId: string | null;
+            pointerWorld: Point2D;
+            sourcePreviewItems?: import('../../types/floorplan.ts').FurnitureItem[];
+            targetPreviewItems?: import('../../types/floorplan.ts').FurnitureItem[];
+          }
+        | null = null;
+      if (roomSwapDrag) {
+        if (roomSwapDrag.targetRoomId) {
+          const preview = previewSwapRoomsFurniture({
+            rooms: project.rooms,
+            walls: project.walls,
+            openings: project.openings,
+            furniture: project.furniture,
+            sourceRoomId: roomSwapDrag.sourceRoomId,
+            targetRoomId: roomSwapDrag.targetRoomId,
+          });
+          roomSwapOverlay = {
+            ...roomSwapDrag,
+            sourcePreviewItems: preview.toSource,
+            targetPreviewItems: preview.toTarget,
+          };
+        } else {
+          roomSwapOverlay = roomSwapDrag;
+        }
+      }
+
       renderFloorPlan2D(ctx, rect.width, rect.height, project, camera, {
         selectedWallId,
         selectedOpeningId,
@@ -724,6 +911,12 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
         selectedMepId,
         selectedMepRunId,
         hoveredWallId,
+        hoveredOpeningId,
+        hoveredRoomId,
+        showSwapHandle: activeTool === 'select' && project.rooms.length >= 2,
+        swapPickSourceRoomId,
+        openingDragState,
+        roomSwapOverlay,
         gridEnabled,
         dimensionsEnabled,
         showVastuGrid,
@@ -880,7 +1073,24 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
     }
 
     if (e.button === 2) {
-      // Right-click ends wall chain or cancels shape / MEP line
+      // Right-click ends wall chain or cancels shape / MEP line / room swap / opening drag
+      clearRoomHoldTimer();
+      if (dragRef.current?.kind === 'room-swap') {
+        dragRef.current = null;
+      } else if (dragRef.current?.kind === 'opening') {
+        const d = dragRef.current;
+        dragRef.current = null;
+        if (d.startedMove) {
+          previewMoveOpening(
+            d.openingId,
+            d.origOpening.wallId,
+            d.origOpening.offsetRatio
+          );
+        }
+      }
+      setOpeningDragState(null);
+      setRoomSwapDrag(null);
+      setSwapPickSourceRoomId(null);
       setWallStart(null);
       setTypedLengthBuf('');
       setShapeDragStart(null);
@@ -898,6 +1108,53 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
 
     if (activeTool === 'select') {
       const worldRaw = screenToWorld(localPx, camera);
+
+      // 1. Click-to-pick target room mode (initiated from InspectorPanel)
+      if (swapPickSourceRoomId) {
+        const picked = project.rooms.find((r) =>
+          pointInPolygon(worldRaw, r.polygon)
+        );
+        if (picked && picked.id !== swapPickSourceRoomId) {
+          executeRoomSwap(swapPickSourceRoomId, picked.id);
+        } else {
+          setSwapPickSourceRoomId(null);
+        }
+        return;
+      }
+
+      // 2. Direct click-and-drag on the selected room's floating "Hold & Drag" handle
+      if (selectedRoomId && project.rooms.length >= 2) {
+        const selRoom = project.rooms.find((r) => r.id === selectedRoomId);
+        const handleBox = selRoom
+          ? getRoomSwapHandleBoxPx(selRoom, camera)
+          : null;
+        if (
+          selRoom &&
+          handleBox &&
+          localPx.x >= handleBox.x &&
+          localPx.x <= handleBox.x + handleBox.w &&
+          localPx.y >= handleBox.y &&
+          localPx.y <= handleBox.y + handleBox.h
+        ) {
+          setLastSwapBanner(null);
+          clearRoomHoldTimer();
+          dragRef.current = {
+            kind: 'room-swap',
+            sourceRoomId: selRoom.id,
+            startClient: { x: e.clientX, y: e.clientY },
+            pointerWorld: worldRaw,
+            activated: true,
+            targetRoomId: null,
+          };
+          setRoomSwapDrag({
+            sourceRoomId: selRoom.id,
+            targetRoomId: null,
+            pointerWorld: worldRaw,
+          });
+          return;
+        }
+      }
+
       const hit = hitTestProject(
         worldRaw,
         project,
@@ -955,6 +1212,16 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
         }
       } else if (hit.kind === 'opening') {
         selectOpening(hit.openingId);
+        const op = project.openings.find((o) => o.id === hit.openingId);
+        if (op) {
+          dragRef.current = {
+            kind: 'opening',
+            openingId: op.id,
+            origOpening: { ...op },
+            startClient: { x: e.clientX, y: e.clientY },
+            startedMove: false,
+          };
+        }
       } else if (hit.kind === 'pillar') {
         selectPillar(hit.pillarId);
         const pil = (project.pillars ?? []).find((p) => p.id === hit.pillarId);
@@ -979,6 +1246,33 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
         }
       } else if (hit.kind === 'room') {
         selectRoom(hit.roomId);
+        if (project.rooms.length >= 2) {
+          clearRoomHoldTimer();
+          const sourceId = hit.roomId;
+          dragRef.current = {
+            kind: 'room-swap',
+            sourceRoomId: sourceId,
+            startClient: { x: e.clientX, y: e.clientY },
+            pointerWorld: worldRaw,
+            activated: false,
+            targetRoomId: null,
+          };
+          roomHoldTimerRef.current = window.setTimeout(() => {
+            if (
+              dragRef.current?.kind === 'room-swap' &&
+              dragRef.current.sourceRoomId === sourceId &&
+              !dragRef.current.activated
+            ) {
+              dragRef.current.activated = true;
+              setLastSwapBanner(null);
+              setRoomSwapDrag({
+                sourceRoomId: sourceId,
+                targetRoomId: dragRef.current.targetRoomId,
+                pointerWorld: dragRef.current.pointerWorld,
+              });
+            }
+          }, 220);
+        }
       }
       return;
     }
@@ -1255,6 +1549,84 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
         });
         return;
       }
+      if (d.kind === 'opening') {
+        const worldRaw = screenToWorld(localPx, camera);
+        const moveDist = Math.hypot(
+          e.clientX - d.startClient.x,
+          e.clientY - d.startClient.y
+        );
+        if (!d.startedMove && moveDist >= 4) {
+          d.startedMove = true;
+          setLastSwapBanner(null);
+        }
+        if (d.startedMove) {
+          const match = findWallForOpeningDrag(
+            worldRaw,
+            project.walls,
+            d.origOpening.widthMm,
+            camera.zoomPxPerMm,
+            snapEnabled && !e.shiftKey
+          );
+          if (match.wall) {
+            previewMoveOpening(
+              d.openingId,
+              match.wall.id,
+              match.offsetRatio
+            );
+            setOpeningDragState({
+              opening: {
+                ...d.origOpening,
+                wallId: match.wall.id,
+                offsetRatio: match.offsetRatio,
+              },
+              hostWall: match.wall,
+              tooShortWall: null,
+              pointerWorld: worldRaw,
+              snappedToMidpoint: match.snappedToMidpoint,
+            });
+          } else {
+            previewMoveOpening(
+              d.openingId,
+              d.origOpening.wallId,
+              d.origOpening.offsetRatio
+            );
+            setOpeningDragState({
+              opening: d.origOpening,
+              hostWall: null,
+              tooShortWall: match.tooShortWall,
+              pointerWorld: worldRaw,
+              snappedToMidpoint: false,
+            });
+          }
+        }
+        return;
+      }
+      if (d.kind === 'room-swap') {
+        const worldRaw = screenToWorld(localPx, camera);
+        d.pointerWorld = worldRaw;
+        const moveDist = Math.hypot(
+          e.clientX - d.startClient.x,
+          e.clientY - d.startClient.y
+        );
+        if (!d.activated && moveDist >= 8) {
+          clearRoomHoldTimer();
+          d.activated = true;
+          setLastSwapBanner(null);
+        }
+        if (d.activated) {
+          const hovered = project.rooms.find(
+            (r) =>
+              r.id !== d.sourceRoomId && pointInPolygon(worldRaw, r.polygon)
+          );
+          d.targetRoomId = hovered ? hovered.id : null;
+          setRoomSwapDrag({
+            sourceRoomId: d.sourceRoomId,
+            targetRoomId: d.targetRoomId,
+            pointerWorld: worldRaw,
+          });
+        }
+        return;
+      }
     }
 
     const snap = computeSnappedWorld(
@@ -1284,24 +1656,100 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
 
     if (activeTool === 'select') {
       const worldRaw = screenToWorld(localPx, camera);
-      const hit = hitTestProject(
-        worldRaw,
-        project,
-        camera.zoomPxPerMm,
-        selectedWallId
-      );
-      setHoveredWallId(hit?.kind === 'wall' ? hit.wallId : null);
+      if (swapPickSourceRoomId) {
+        const hov = project.rooms.find(
+          (r) =>
+            r.id !== swapPickSourceRoomId && pointInPolygon(worldRaw, r.polygon)
+        );
+        setHoveredRoomId(hov ? hov.id : null);
+        setHoveredWallId(null);
+        setHoveredOpeningId(null);
+        setHoveringSwapHandle(false);
+      } else {
+        setHoveredRoomId(null);
+        let onSwapHandle = false;
+        if (selectedRoomId && project.rooms.length >= 2) {
+          const selRoom = project.rooms.find((r) => r.id === selectedRoomId);
+          const box = selRoom ? getRoomSwapHandleBoxPx(selRoom, camera) : null;
+          if (
+            box &&
+            localPx.x >= box.x &&
+            localPx.x <= box.x + box.w &&
+            localPx.y >= box.y &&
+            localPx.y <= box.y + box.h
+          ) {
+            onSwapHandle = true;
+          }
+        }
+        setHoveringSwapHandle(onSwapHandle);
+        const hit = onSwapHandle
+          ? null
+          : hitTestProject(
+              worldRaw,
+              project,
+              camera.zoomPxPerMm,
+              selectedWallId
+            );
+        setHoveredWallId(hit?.kind === 'wall' ? hit.wallId : null);
+        setHoveredOpeningId(hit?.kind === 'opening' ? hit.openingId : null);
+      }
     } else {
       setHoveredWallId(null);
+      setHoveredOpeningId(null);
+      setHoveredRoomId(null);
+      setHoveringSwapHandle(false);
     }
   };
 
   const handleMouseUp = (e: React.MouseEvent) => {
+    clearRoomHoldTimer();
     setDraggingWallId(null);
     setSnapResult(null);
     if (dragRef.current) {
-      const kind = dragRef.current.kind;
+      const activeDrag = dragRef.current;
       dragRef.current = null;
+      if (activeDrag.kind === 'opening') {
+        setOpeningDragState(null);
+        if (activeDrag.startedMove) {
+          const localPx = getLocalPx(e);
+          const worldRaw = screenToWorld(localPx, camera);
+          const match = findWallForOpeningDrag(
+            worldRaw,
+            project.walls,
+            activeDrag.origOpening.widthMm,
+            camera.zoomPxPerMm,
+            snapEnabled && !e.shiftKey
+          );
+          if (match.wall) {
+            commitOpeningMove(
+              activeDrag.openingId,
+              activeDrag.origOpening,
+              match.wall.id,
+              match.offsetRatio
+            );
+          } else {
+            previewMoveOpening(
+              activeDrag.openingId,
+              activeDrag.origOpening.wallId,
+              activeDrag.origOpening.offsetRatio
+            );
+          }
+        }
+        return;
+      }
+      if (activeDrag.kind === 'room-swap') {
+        setRoomSwapDrag(null);
+        if (
+          activeDrag.activated &&
+          activeDrag.targetRoomId &&
+          activeDrag.targetRoomId !== activeDrag.sourceRoomId
+        ) {
+          e.stopPropagation();
+          executeRoomSwap(activeDrag.sourceRoomId, activeDrag.targetRoomId);
+        }
+        return;
+      }
+      const kind = activeDrag.kind;
       if (kind === 'endpoint' || kind === 'wall-body') {
         finalizeWallGeometryChange();
       }
@@ -1348,6 +1796,11 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
   };
 
   const handleDoubleClick = (e: React.MouseEvent) => {
+    clearRoomHoldTimer();
+    if (dragRef.current?.kind === 'room-swap') {
+      dragRef.current = null;
+      setRoomSwapDrag(null);
+    }
     if (activeTool === 'wall' && wallStart) {
       setWallStart(null);
       setTypedLengthBuf('');
@@ -1454,14 +1907,25 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
   const thumbTop =
     scrollMetrics.thumbOffsetRatioY * Math.max(0, trackH - thumbH);
 
-  const cursorClass =
-    activeTool === 'pan' || spaceHeldRef.current
-      ? 'cursor-grab active:cursor-grabbing'
-      : activeTool === 'select'
-        ? hoveredWallId
-          ? 'cursor-pointer'
-          : 'cursor-default'
-        : 'cursor-crosshair';
+  const cursorClass = roomSwapDrag
+    ? 'cursor-grabbing'
+    : openingDragState
+      ? openingDragState.hostWall
+        ? 'cursor-grabbing'
+        : 'cursor-not-allowed'
+      : activeTool === 'pan' || spaceHeldRef.current
+        ? 'cursor-grab active:cursor-grabbing'
+        : activeTool === 'select'
+          ? swapPickSourceRoomId
+            ? hoveredRoomId
+              ? 'cursor-pointer'
+              : 'cursor-crosshair'
+            : hoveringSwapHandle || hoveredOpeningId
+              ? 'cursor-grab'
+              : hoveredWallId
+                ? 'cursor-pointer'
+                : 'cursor-default'
+          : 'cursor-crosshair';
 
   return (
     <div
@@ -1543,6 +2007,182 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
           </span>
         </div>
       )}
+
+      {/* Active room swap pick / drag / post-swap adjust HUD */}
+      {activeTool === 'select' && swapPickSourceRoomId && !roomSwapDrag && (
+        <div className="absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-emerald-300 bg-white/95 px-4 py-1.5 text-xs shadow-md backdrop-blur">
+          <ArrowLeftRight className="h-3.5 w-3.5 text-emerald-600" />
+          <span className="font-medium text-slate-700">
+            Click another room to swap with{' '}
+            <strong className="text-slate-900">
+              {project.rooms.find((r) => r.id === swapPickSourceRoomId)?.name ??
+                'Room'}
+            </strong>
+          </span>
+          <button
+            type="button"
+            onClick={() => setSwapPickSourceRoomId(null)}
+            className="rounded-full px-2 py-0.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-100"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {activeTool === 'select' && roomSwapDrag && (
+        <div className="pointer-events-none absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-blue-300 bg-white/95 px-4 py-1.5 text-xs shadow-md backdrop-blur">
+          <ArrowLeftRight
+            className={`h-3.5 w-3.5 ${
+              roomSwapDrag.targetRoomId ? 'text-emerald-600' : 'text-blue-600'
+            }`}
+          />
+          <span className="font-medium text-slate-700">
+            {roomSwapDrag.targetRoomId ? (
+              <>
+                Release to swap{' '}
+                <strong className="text-slate-900">
+                  {project.rooms.find((r) => r.id === roomSwapDrag.sourceRoomId)
+                    ?.name ?? 'Room'}
+                </strong>{' '}
+                ↔{' '}
+                <strong className="text-emerald-700">
+                  {project.rooms.find((r) => r.id === roomSwapDrag.targetRoomId)
+                    ?.name ?? 'Room'}
+                </strong>
+              </>
+            ) : (
+              <>
+                Drag{' '}
+                <strong className="text-slate-900">
+                  {project.rooms.find((r) => r.id === roomSwapDrag.sourceRoomId)
+                    ?.name ?? 'Room'}
+                </strong>{' '}
+                over another room to swap · Esc to cancel
+              </>
+            )}
+          </span>
+        </div>
+      )}
+
+      {activeTool === 'select' &&
+        !roomSwapDrag &&
+        !swapPickSourceRoomId &&
+        !openingDragState &&
+        selectedOpeningId &&
+        (() => {
+          const selOp = project.openings.find(
+            (o) => o.id === selectedOpeningId
+          );
+          if (!selOp) return null;
+          const isWin = selOp.type.startsWith('window');
+          return (
+            <div className="absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-blue-200 bg-white/95 px-3.5 py-1 text-[11px] shadow-md backdrop-blur">
+              <span className="font-semibold text-slate-800">
+                {isWin ? 'Window' : 'Door'} selected
+              </span>
+              <span className="text-slate-400">·</span>
+              <span className="text-slate-600">
+                Drag along wall or onto any other wall
+              </span>
+              {!isWin && selOp.type !== 'archway' && selOp.type !== 'door-sliding' && (
+                <>
+                  <span className="mx-0.5 text-slate-300">|</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateOpening(selOp.id, {
+                        swingDirection:
+                          selOp.swingDirection === 'right' ? 'left' : 'right',
+                      })
+                    }
+                    className="rounded-full px-2 py-0.5 font-semibold text-blue-700 hover:bg-blue-50"
+                  >
+                    Flip Swing (R)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateOpening(selOp.id, {
+                        hingeSide: selOp.hingeSide === 'start' ? 'end' : 'start',
+                      })
+                    }
+                    className="rounded-full px-2 py-0.5 font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    Flip Hinge
+                  </button>
+                </>
+              )}
+            </div>
+          );
+        })()}
+
+      {activeTool === 'select' &&
+        !roomSwapDrag &&
+        !swapPickSourceRoomId &&
+        !openingDragState &&
+        !selectedOpeningId &&
+        lastSwapBanner && (
+          <div className="absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-blue-200 bg-white/95 px-3 py-1 text-[11px] shadow-md backdrop-blur">
+            <ArrowLeftRight className="h-3.5 w-3.5 text-blue-600" />
+            <span className="font-semibold text-slate-800">
+              {lastSwapBanner.sourceName} ↔ {lastSwapBanner.targetName}
+            </span>
+            <span className="mx-0.5 text-slate-300">|</span>
+            <button
+              type="button"
+              onClick={() =>
+                transformRoomContents(lastSwapBanner.targetRoomId, 'rotate90')
+              }
+              title={`Rotate ${lastSwapBanner.sourceName} furniture 90°`}
+              className="flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <RotateCw className="h-3 w-3 text-blue-600" />
+              <span>90°</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                transformRoomContents(lastSwapBanner.targetRoomId, 'flipH')
+              }
+              title={`Flip ${lastSwapBanner.sourceName} furniture horizontally`}
+              className="flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <FlipHorizontal2 className="h-3 w-3 text-blue-600" />
+              <span>Flip H</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                transformRoomContents(lastSwapBanner.targetRoomId, 'flipV')
+              }
+              title={`Flip ${lastSwapBanner.sourceName} furniture vertically`}
+              className="flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <FlipVertical2 className="h-3 w-3 text-blue-600" />
+              <span>Flip V</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                undo();
+                setLastSwapBanner(null);
+              }}
+              title="Undo room swap"
+              className="flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold text-amber-700 hover:bg-amber-50"
+            >
+              <Undo2 className="h-3 w-3" />
+              <span>Undo</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLastSwapBanner(null)}
+              title="Dismiss"
+              className="rounded-full p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
 
       {/* Inline wall length editor on double-click */}
       {inlineWallEdit && (

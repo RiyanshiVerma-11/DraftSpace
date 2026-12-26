@@ -73,7 +73,12 @@ export const InspectorPanel: React.FC<{
     selectedFurnitureId,
     selectedRoomId,
     selectedPillarId,
+    swapPickSourceRoomId,
     selectRoom,
+    setTool,
+    setSwapPickSourceRoomId,
+    swapRooms,
+    transformRoomContents,
     updateConfig,
     updateWall,
     splitWallAtMidpoint,
@@ -96,6 +101,7 @@ export const InspectorPanel: React.FC<{
 
   const [roomWText, setRoomWText] = useState('');
   const [roomHText, setRoomHText] = useState('');
+  const [swapTargetId, setSwapTargetId] = useState('');
 
   const selectedWall = selectedWallId
     ? project?.walls.find((w) => w.id === selectedWallId) ?? null
@@ -119,11 +125,22 @@ export const InspectorPanel: React.FC<{
     setRoomHText(
       String(roundForUnit(fromMm(selectedRoom.heightMm, syncedUnit), syncedUnit))
     );
+    const otherRooms = (project?.rooms ?? []).filter(
+      (r) => r.id !== selectedRoom.id
+    );
+    if (otherRooms.length > 0) {
+      setSwapTargetId((prev) =>
+        otherRooms.some((r) => r.id === prev) ? prev : otherRooms[0].id
+      );
+    } else {
+      setSwapTargetId('');
+    }
   }, [
     selectedRoom?.id,
     selectedRoom?.widthMm,
     selectedRoom?.heightMm,
     syncedUnit,
+    project?.rooms,
   ]);
 
   if (!project) return null;
@@ -353,6 +370,57 @@ export const InspectorPanel: React.FC<{
               {selectedOpening.type.replace('-', ' ')}
             </p>
           </div>
+
+          {(() => {
+            const host = project.walls.find(
+              (w) => w.id === selectedOpening.wallId
+            );
+            if (!host) return null;
+            const len = dist(host.start, host.end);
+            const halfRatio = Math.min(
+              0.48,
+              (selectedOpening.widthMm / 2 + 40) / Math.max(1, len)
+            );
+            const minR = halfRatio;
+            const maxR = 1 - halfRatio;
+            return (
+              <div className="space-y-2 rounded-lg border border-blue-200/80 bg-blue-50/40 p-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-700">
+                    Position on Host Wall
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateOpening(selectedOpening.id, { offsetRatio: 0.5 })
+                    }
+                    className="text-[10.5px] font-semibold text-blue-600 hover:underline"
+                  >
+                    Center
+                  </button>
+                </div>
+                <input
+                  type="range"
+                  min={minR}
+                  max={maxR}
+                  step={0.005}
+                  value={Math.max(
+                    minR,
+                    Math.min(maxR, selectedOpening.offsetRatio)
+                  )}
+                  onChange={(e) =>
+                    updateOpening(selectedOpening.id, {
+                      offsetRatio: Number(e.target.value),
+                    })
+                  }
+                  className="w-full accent-blue-600"
+                />
+                <p className="text-[10px] leading-snug text-slate-500">
+                  Drag directly on the 2D plan to slide or move to any other wall.
+                </p>
+              </div>
+            );
+          })()}
 
           <div>
             <label className="mb-1 block font-semibold text-slate-700">
@@ -898,6 +966,105 @@ export const InspectorPanel: React.FC<{
               </form>
             );
           })()}
+
+          {project.rooms.length >= 2 && (
+            <div className="space-y-2.5 rounded-lg border border-blue-200/80 bg-blue-50/40 p-3">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 font-bold text-slate-900">
+                  <ArrowLeftRight className="h-3.5 w-3.5 text-blue-600" />
+                  <span>Swap Room &amp; Contents</span>
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={swapTargetId}
+                  onChange={(e) => setSwapTargetId(e.target.value)}
+                  className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-800"
+                >
+                  {project.rooms
+                    .filter((r) => r.id !== selectedRoom.id)
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name} ({formatLength(r.widthMm, unit)} ×{' '}
+                        {formatLength(r.heightMm, unit)})
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!swapTargetId}
+                  onClick={() => {
+                    if (swapTargetId) swapRooms(selectedRoom.id, swapTargetId);
+                  }}
+                  className="shrink-0 rounded-lg bg-blue-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-blue-700 disabled:opacity-40"
+                >
+                  Swap
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTool('select');
+                  setSwapPickSourceRoomId(
+                    swapPickSourceRoomId === selectedRoom.id
+                      ? null
+                      : selectedRoom.id
+                  );
+                }}
+                className={`flex w-full items-center justify-center gap-1.5 rounded-lg border py-1.5 text-[11px] font-semibold transition ${
+                  swapPickSourceRoomId === selectedRoom.id
+                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+                <span>
+                  {swapPickSourceRoomId === selectedRoom.id
+                    ? 'Click Target Room on Plan (Cancel)'
+                    : 'Pick Target Room on Plan'}
+                </span>
+              </button>
+
+              <div className="grid grid-cols-3 gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    transformRoomContents(selectedRoom.id, 'rotate90')
+                  }
+                  className="flex items-center justify-center gap-1 rounded border border-slate-200 bg-white py-1 text-[10.5px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <RotateCw className="h-3 w-3 text-blue-600" />
+                  <span>90°</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    transformRoomContents(selectedRoom.id, 'flipH')
+                  }
+                  className="flex items-center justify-center gap-1 rounded border border-slate-200 bg-white py-1 text-[10.5px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <FlipHorizontal2 className="h-3 w-3 text-blue-600" />
+                  <span>Flip H</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    transformRoomContents(selectedRoom.id, 'flipV')
+                  }
+                  className="flex items-center justify-center gap-1 rounded border border-slate-200 bg-white py-1 text-[10.5px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <FlipVertical2 className="h-3 w-3 text-blue-600" />
+                  <span>Flip V</span>
+                </button>
+              </div>
+
+              <p className="text-[10px] leading-snug text-slate-500">
+                Or hold &amp; drag any room directly onto another room on the 2D plan to swap everything inside.
+              </p>
+            </div>
+          )}
 
           <div className="space-y-2 border-t border-slate-200 pt-3">
             <button

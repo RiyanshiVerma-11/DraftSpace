@@ -6,6 +6,7 @@ import type {
   MepRunType,
   Opening,
   Point2D,
+  RoomZone,
   WallSegment,
 } from '../types/floorplan.ts';
 import {
@@ -48,6 +49,7 @@ export interface RenderOverlayState {
   selectedMepId?: string | null;
   selectedMepRunId?: string | null;
   hoveredWallId?: string | null;
+  hoveredOpeningId?: string | null;
 
   gridEnabled?: boolean;
   dimensionsEnabled?: boolean;
@@ -87,7 +89,41 @@ export interface RenderOverlayState {
   mepDraftRunEnd?: Point2D | null;
   mepDraftRunType?: MepRunType;
 
+  showSwapHandle?: boolean;
+  swapPickSourceRoomId?: string | null;
+  hoveredRoomId?: string | null;
+  openingDragState?: {
+    opening: Opening;
+    hostWall: WallSegment | null;
+    tooShortWall: WallSegment | null;
+    pointerWorld: Point2D;
+    snappedToMidpoint: boolean;
+  } | null;
+  roomSwapOverlay?: {
+    sourceRoomId: string;
+    targetRoomId: string | null;
+    pointerWorld: Point2D;
+    sourcePreviewItems?: FurnitureItem[];
+    targetPreviewItems?: FurnitureItem[];
+  } | null;
+
   backgroundHex?: string;
+}
+
+export function getRoomSwapHandleBoxPx(
+  room: RoomZone,
+  cam: CameraState
+): { x: number; y: number; w: number; h: number } | null {
+  const z = cam.zoomPxPerMm;
+  const scrW = room.widthMm * z;
+  const scrH = room.heightMm * z;
+  if (scrW < 42 || scrH < 32) return null;
+  const c = worldToScreen(room.center, cam);
+  const compact = scrW < 68 || scrH < 46;
+  const offsetY = compact ? -20 : -31;
+  const w = compact ? 68 : 96;
+  const h = 19;
+  return { x: c.x - w / 2, y: c.y + offsetY - h / 2, w, h };
 }
 
 export function worldToScreen(pt: Point2D, cam: CameraState): Point2D {
@@ -521,8 +557,11 @@ export function renderFloorPlan2D(
       op,
       host,
       cam,
-      overlay.selectedOpeningId === op.id,
-      false
+      overlay.selectedOpeningId === op.id ||
+        overlay.hoveredOpeningId === op.id,
+      false,
+      true,
+      overlay.selectedOpeningId === op.id
     );
   }
 
@@ -586,6 +625,36 @@ export function renderFloorPlan2D(
       ctx.fillText(formatArea(room.areaSqMm, config.unit), c.x, c.y + 13, maxTextW);
     }
     ctx.restore();
+
+    if (
+      overlay.showSwapHandle &&
+      overlay.selectedRoomId === room.id &&
+      !overlay.roomSwapOverlay &&
+      !overlay.swapPickSourceRoomId
+    ) {
+      const box = getRoomSwapHandleBoxPx(room, cam);
+      if (box) {
+        ctx.save();
+        ctx.fillStyle = '#2563EB';
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.roundRect(box.x, box.y, box.w, box.h, 9.5);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '700 9.5px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+          compact ? '⇄ Swap' : '⇄ Hold & Drag',
+          box.x + box.w / 2,
+          box.y + box.h / 2 + 0.5
+        );
+        ctx.restore();
+      }
+    }
   }
 
   // 8b. Vastu status badges next to rooms when Vastu grid is toggled on
@@ -1018,6 +1087,30 @@ export function renderFloorPlan2D(
     ctx.restore();
   }
 
+  // 14b. Live Opening Drag Overlay & Wall-Clearance Dimensions
+  if (overlay.openingDragState) {
+    drawOpeningDragOverlay(
+      ctx,
+      project,
+      cam,
+      mitered,
+      overlay.openingDragState
+    );
+  }
+
+  // 14c. Live Room Swap Drag Overlay & Target Pick Overlay
+  if (overlay.roomSwapOverlay) {
+    drawRoomSwapDragOverlay(ctx, project, cam, overlay.roomSwapOverlay);
+  } else if (overlay.swapPickSourceRoomId) {
+    drawRoomSwapPickOverlay(
+      ctx,
+      project,
+      cam,
+      overlay.swapPickSourceRoomId,
+      overlay.hoveredRoomId ?? null
+    );
+  }
+
   // 15. Rotating Compass Rose HUD (Top-Right)
   drawCompassRose(ctx, widthPx - 40, 40, compass.northAngleDeg);
 }
@@ -1216,7 +1309,8 @@ function drawOpening2D(
   cam: CameraState,
   selected: boolean,
   isGhost: boolean,
-  valid = true
+  valid = true,
+  showGrabHandle = false
 ): void {
   const z = cam.zoomPxPerMm;
   const wallLen = dist(host.start, host.end);
@@ -1358,7 +1452,144 @@ function drawOpening2D(
     ctx.stroke();
   }
 
+  if (showGrabHandle && !isGhost) {
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = '#2563EB';
+    ctx.lineWidth = 1.75;
+    ctx.beginPath();
+    ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
   ctx.restore();
+}
+
+function drawOpeningDragOverlay(
+  ctx: CanvasRenderingContext2D,
+  project: FloorPlanProject,
+  cam: CameraState,
+  mitered: Map<string, Point2D[]>,
+  drag: NonNullable<RenderOverlayState['openingDragState']>
+): void {
+  const { config } = project;
+  const z = cam.zoomPxPerMm;
+
+  if (drag.hostWall) {
+    const host = drag.hostWall;
+    const poly = mitered.get(host.id);
+    if (poly && poly.length >= 3) {
+      ctx.save();
+      ctx.strokeStyle = '#2563EB';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      poly.forEach((pt, idx) => {
+        const sp = worldToScreen(pt, cam);
+        if (idx === 0) ctx.moveTo(sp.x, sp.y);
+        else ctx.lineTo(sp.x, sp.y);
+      });
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const wallLen = dist(host.start, host.end);
+    const dir = normalize(sub(host.end, host.start));
+    const n = perpCW(dir);
+    const { leftOffset, rightOffset } = getWallOffsets(
+      host.thicknessMm,
+      host.alignment
+    );
+    const centerOffset = (leftOffset + rightOffset) / 2;
+    const visStart = add(host.start, scale(n, centerOffset));
+    const visEnd = add(host.end, scale(n, centerOffset));
+    const opCenter = lerp(visStart, visEnd, drag.opening.offsetRatio);
+
+    const halfW = drag.opening.widthMm / 2;
+    const jambA = sub(opCenter, scale(dir, halfW));
+    const jambB = add(opCenter, scale(dir, halfW));
+
+    const lenA = Math.max(0, drag.opening.offsetRatio * wallLen - halfW);
+    const lenB = Math.max(0, (1 - drag.opening.offsetRatio) * wallLen - halfW);
+    const shiftPx = scale(n, Math.max(24, (host.thicknessMm * z) / 2 + 18));
+
+    if (lenA >= 20) {
+      drawOffsetSpanBracket(
+        ctx,
+        worldToScreen(visStart, cam),
+        worldToScreen(jambA, cam),
+        shiftPx,
+        formatLength(lenA, config.unit, { feetInches: config.useFeetInches }),
+        '#0284C7'
+      );
+    }
+    if (lenB >= 20) {
+      drawOffsetSpanBracket(
+        ctx,
+        worldToScreen(jambB, cam),
+        worldToScreen(visEnd, cam),
+        shiftPx,
+        formatLength(lenB, config.unit, { feetInches: config.useFeetInches }),
+        '#0284C7'
+      );
+    }
+
+    if (drag.snappedToMidpoint) {
+      const sp = worldToScreen(opCenter, cam);
+      ctx.save();
+      ctx.fillStyle = '#0EA5E9';
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y - 7);
+      ctx.lineTo(sp.x + 7, sp.y);
+      ctx.lineTo(sp.x, sp.y + 7);
+      ctx.lineTo(sp.x - 7, sp.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      drawFloatingPill(ctx, sp.x, sp.y - 22, 'Centered on wall', '#0284C7');
+      ctx.restore();
+    }
+    return;
+  }
+
+  // Floating ghost when cursor is away from valid walls or over a too-short wall
+  const angleRad = drag.tooShortWall
+    ? Math.atan2(
+        drag.tooShortWall.end.y - drag.tooShortWall.start.y,
+        drag.tooShortWall.end.x - drag.tooShortWall.start.x
+      )
+    : 0;
+  const scr = worldToScreen(drag.pointerWorld, cam);
+  const wPx = Math.max(18, drag.opening.widthMm * z);
+  const tPx = Math.max(8, 160 * z);
+  const isTooShort = Boolean(drag.tooShortWall);
+  const col = isTooShort ? '#DC2626' : '#2563EB';
+
+  ctx.save();
+  ctx.translate(scr.x, scr.y);
+  ctx.rotate(angleRad);
+  ctx.fillStyle = isTooShort
+    ? 'rgba(254, 226, 226, 0.9)'
+    : 'rgba(219, 234, 254, 0.9)';
+  ctx.strokeStyle = col;
+  ctx.lineWidth = 1.8;
+  ctx.setLineDash([4, 3]);
+  ctx.fillRect(-wPx / 2, -tPx / 2, wPx, tPx);
+  ctx.strokeRect(-wPx / 2, -tPx / 2, wPx, tPx);
+  ctx.restore();
+
+  drawFloatingPill(
+    ctx,
+    scr.x,
+    scr.y - 24,
+    isTooShort
+      ? 'Wall too short for this opening'
+      : 'Move cursor onto any wall to place',
+    col
+  );
 }
 
 function drawFurnitureItem2D(
@@ -1974,4 +2205,230 @@ function drawMepSymbol2D(
   }
 
   ctx.restore();
+}
+
+function traceRoomPolygonPath(
+  ctx: CanvasRenderingContext2D,
+  poly: Point2D[],
+  cam: CameraState
+): void {
+  ctx.beginPath();
+  poly.forEach((pt, idx) => {
+    const sp = worldToScreen(pt, cam);
+    if (idx === 0) ctx.moveTo(sp.x, sp.y);
+    else ctx.lineTo(sp.x, sp.y);
+  });
+  ctx.closePath();
+}
+
+function drawPreviewGhostItems(
+  ctx: CanvasRenderingContext2D,
+  items: FurnitureItem[],
+  cam: CameraState,
+  fill: string,
+  stroke: string
+): void {
+  const z = cam.zoomPxPerMm;
+  for (const item of items) {
+    const scr = worldToScreen({ x: item.x, y: item.y }, cam);
+    const w = Math.max(4, item.widthMm * z);
+    const d = Math.max(4, item.depthMm * z);
+    ctx.save();
+    ctx.translate(scr.x, scr.y);
+    ctx.rotate((item.rotationDeg * Math.PI) / 180);
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.roundRect(-w / 2, -d / 2, w, d, Math.min(4, w * 0.1));
+    ctx.fill();
+    ctx.stroke();
+    if (w > 26 && d > 14) {
+      ctx.fillStyle = stroke;
+      ctx.font = '700 8.5px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(item.name, 0, 0, w - 4);
+    }
+    ctx.restore();
+  }
+}
+
+function drawSwapConnectorArrow(
+  ctx: CanvasRenderingContext2D,
+  fromPt: Point2D,
+  toPt: Point2D,
+  label: string
+): void {
+  const d = dist(fromPt, toPt);
+  if (d < 12) return;
+  const dir = normalize(sub(toPt, fromPt));
+  const n = perpCW(dir);
+  const curveAmp = Math.min(48, d * 0.2);
+  const mid = {
+    x: (fromPt.x + toPt.x) / 2 + n.x * curveAmp,
+    y: (fromPt.y + toPt.y) / 2 + n.y * curveAmp,
+  };
+
+  ctx.save();
+  ctx.strokeStyle = '#059669';
+  ctx.fillStyle = '#059669';
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([7, 5]);
+  ctx.beginPath();
+  ctx.moveTo(fromPt.x, fromPt.y);
+  ctx.quadraticCurveTo(mid.x, mid.y, toPt.x, toPt.y);
+  ctx.stroke();
+
+  const drawHead = (tip: Point2D, tangent: Point2D) => {
+    const u = normalize(tangent);
+    const p = perpCW(u);
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(tip.x, tip.y);
+    ctx.lineTo(tip.x - u.x * 9 + p.x * 5, tip.y - u.y * 9 + p.y * 5);
+    ctx.lineTo(tip.x - u.x * 9 - p.x * 5, tip.y - u.y * 9 - p.y * 5);
+    ctx.closePath();
+    ctx.fill();
+  };
+
+  drawHead(toPt, sub(toPt, mid));
+  drawHead(fromPt, sub(fromPt, mid));
+
+  const labelPt = {
+    x: 0.25 * fromPt.x + 0.5 * mid.x + 0.25 * toPt.x,
+    y: 0.25 * fromPt.y + 0.5 * mid.y + 0.25 * toPt.y,
+  };
+  drawFloatingPill(ctx, labelPt.x, labelPt.y, label, '#059669');
+  ctx.restore();
+}
+
+function drawRoomSwapDragOverlay(
+  ctx: CanvasRenderingContext2D,
+  project: FloorPlanProject,
+  cam: CameraState,
+  swapOverlay: NonNullable<RenderOverlayState['roomSwapOverlay']>
+): void {
+  const srcRoom = project.rooms.find((r) => r.id === swapOverlay.sourceRoomId);
+  if (!srcRoom) return;
+  const dstRoom = swapOverlay.targetRoomId
+    ? project.rooms.find((r) => r.id === swapOverlay.targetRoomId) ?? null
+    : null;
+
+  for (const r of project.rooms) {
+    if (r.polygon.length < 3) continue;
+    ctx.save();
+    traceRoomPolygonPath(ctx, r.polygon, cam);
+    if (r.id === srcRoom.id) {
+      ctx.fillStyle = 'rgba(37, 99, 235, 0.16)';
+      ctx.strokeStyle = '#2563EB';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([6, 4]);
+      ctx.fill();
+      ctx.stroke();
+    } else if (dstRoom && r.id === dstRoom.id) {
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.2)';
+      ctx.strokeStyle = '#059669';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([]);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = 'rgba(100, 116, 139, 0.55)';
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  if (dstRoom) {
+    if (swapOverlay.targetPreviewItems?.length) {
+      drawPreviewGhostItems(
+        ctx,
+        swapOverlay.targetPreviewItems,
+        cam,
+        'rgba(16, 185, 129, 0.28)',
+        '#047857'
+      );
+    }
+    if (swapOverlay.sourcePreviewItems?.length) {
+      drawPreviewGhostItems(
+        ctx,
+        swapOverlay.sourcePreviewItems,
+        cam,
+        'rgba(37, 99, 235, 0.22)',
+        '#1D4ED8'
+      );
+    }
+    drawSwapConnectorArrow(
+      ctx,
+      worldToScreen(srcRoom.center, cam),
+      worldToScreen(dstRoom.center, cam),
+      `Swap ${srcRoom.name} ↔ ${dstRoom.name}`
+    );
+  }
+
+  // Floating lifted room pill near cursor
+  const ptrScr = worldToScreen(swapOverlay.pointerWorld, cam);
+  const cardText = dstRoom
+    ? `Release to swap ${srcRoom.name} ↔ ${dstRoom.name}`
+    : `Moving ${srcRoom.name} · Drop onto any room`;
+  drawFloatingPill(
+    ctx,
+    ptrScr.x,
+    ptrScr.y - 26,
+    cardText,
+    dstRoom ? '#059669' : '#2563EB'
+  );
+}
+
+function drawRoomSwapPickOverlay(
+  ctx: CanvasRenderingContext2D,
+  project: FloorPlanProject,
+  cam: CameraState,
+  sourceRoomId: string,
+  hoveredRoomId: string | null
+): void {
+  const srcRoom = project.rooms.find((r) => r.id === sourceRoomId);
+  if (!srcRoom) return;
+
+  for (const r of project.rooms) {
+    if (r.polygon.length < 3) continue;
+    ctx.save();
+    traceRoomPolygonPath(ctx, r.polygon, cam);
+    if (r.id === sourceRoomId) {
+      ctx.fillStyle = 'rgba(37, 99, 235, 0.16)';
+      ctx.strokeStyle = '#2563EB';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([6, 4]);
+      ctx.fill();
+      ctx.stroke();
+    } else if (hoveredRoomId && r.id === hoveredRoomId) {
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.2)';
+      ctx.strokeStyle = '#059669';
+      ctx.lineWidth = 2.5;
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = 'rgba(16, 185, 129, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  if (hoveredRoomId && hoveredRoomId !== sourceRoomId) {
+    const dstRoom = project.rooms.find((r) => r.id === hoveredRoomId);
+    if (dstRoom) {
+      drawSwapConnectorArrow(
+        ctx,
+        worldToScreen(srcRoom.center, cam),
+        worldToScreen(dstRoom.center, cam),
+        `Click to swap ${srcRoom.name} ↔ ${dstRoom.name}`
+      );
+    }
+  }
 }

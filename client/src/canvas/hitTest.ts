@@ -7,10 +7,16 @@ import type {
   WallSegment,
 } from '../types/floorplan.ts';
 import {
+  add,
   closestPointOnSegment,
   dist,
+  getWallOffsets,
   lerp,
+  normalize,
+  perpCW,
   pointInPolygon,
+  scale,
+  sub,
 } from '../core/geometry.ts';
 import { hitTestStairItem, isStairItem } from '../core/stairs.ts';
 
@@ -47,13 +53,11 @@ export function hitTestProject(
     }
   }
 
-  // 2. Openings along walls
+  // 2. Openings along walls (check visual wall box + hinged door leaf)
   for (const op of project.openings) {
     const host = project.walls.find((w) => w.id === op.wallId);
     if (!host) continue;
-    const center = lerp(host.start, host.end, op.offsetRatio);
-    const hitDist = Math.max(op.widthMm / 2, host.thicknessMm);
-    if (dist(worldPt, center) <= hitDist) {
+    if (hitTestOpeningItem(worldPt, op, host, handleTolMm)) {
       return { kind: 'opening', openingId: op.id };
     }
   }
@@ -120,6 +124,71 @@ export function hitTestProject(
   return null;
 }
 
+function getOpeningVisualCenter(op: Opening, host: WallSegment): Point2D {
+  const dir = normalize(sub(host.end, host.start));
+  const n = perpCW(dir);
+  const { leftOffset, rightOffset } = getWallOffsets(
+    host.thicknessMm,
+    host.alignment
+  );
+  const centerOffset = (leftOffset + rightOffset) / 2;
+  return add(lerp(host.start, host.end, op.offsetRatio), scale(n, centerOffset));
+}
+
+function hitTestOpeningItem(
+  pt: Point2D,
+  op: Opening,
+  host: WallSegment,
+  handleTolMm: number
+): boolean {
+  if (dist(host.start, host.end) < 40) return false;
+  const dir = normalize(sub(host.end, host.start));
+  const visualCenter = getOpeningVisualCenter(op, host);
+  const delta = sub(pt, visualCenter);
+  const along = delta.x * dir.x + delta.y * dir.y;
+  const perp = -delta.x * dir.y + delta.y * dir.x;
+
+  const perpTol = Math.max(host.thicknessMm * 0.75, handleTolMm * 0.85);
+  if (Math.abs(along) <= op.widthMm / 2 + 50 && Math.abs(perp) <= perpTol) {
+    return true;
+  }
+
+  // Also allow clicking directly along a swung hinged door leaf
+  if (
+    !op.type.startsWith('window') &&
+    op.type !== 'archway' &&
+    op.type !== 'door-sliding'
+  ) {
+    const leafTol = Math.max(90, handleTolMm * 0.75);
+    if (op.type === 'door-double') {
+      const half = op.widthMm / 2;
+      const dirY = op.swingDirection === 'right' ? 1 : -1;
+      const dLeft = closestPointOnSegment(
+        { x: along, y: perp },
+        { x: -half, y: 0 },
+        { x: -half, y: dirY * half }
+      ).distance;
+      const dRight = closestPointOnSegment(
+        { x: along, y: perp },
+        { x: half, y: 0 },
+        { x: half, y: dirY * half }
+      ).distance;
+      if (Math.min(dLeft, dRight) <= leafTol) return true;
+    } else {
+      const hingeX = op.hingeSide === 'start' ? -op.widthMm / 2 : op.widthMm / 2;
+      const dirY = op.swingDirection === 'right' ? 1 : -1;
+      const dLeaf = closestPointOnSegment(
+        { x: along, y: perp },
+        { x: hingeX, y: 0 },
+        { x: hingeX, y: dirY * op.widthMm }
+      ).distance;
+      if (dLeaf <= leafTol) return true;
+    }
+  }
+
+  return false;
+}
+
 function hitTestFurnitureItem(pt: Point2D, item: FurnitureItem): boolean {
   if (isStairItem(item)) {
     return hitTestStairItem(pt, item);
@@ -153,13 +222,86 @@ export function findClosestWallForOpening(
   return best?.wall ?? null;
 }
 
+export interface OpeningDragWallMatch {
+  wall: WallSegment | null;
+  tooShortWall: WallSegment | null;
+  offsetRatio: number;
+  snappedToMidpoint: boolean;
+}
+
+export function findWallForOpeningDrag(
+  worldPt: Point2D,
+  walls: WallSegment[],
+  openingWidthMm: number,
+  zoomPxPerMm: number,
+  snapEnabled = true
+): OpeningDragWallMatch {
+  const tolMm = Math.max(420, 32 / Math.max(zoomPxPerMm, 0.004));
+  let bestValid: { wall: WallSegment; d: number; t: number; len: number } | null =
+    null;
+  let bestShort: { wall: WallSegment; d: number } | null = null;
+
+  for (const w of walls) {
+    if (w.role === 'divider') continue;
+    const len = dist(w.start, w.end);
+    if (len < 40) continue;
+
+    const dir = normalize(sub(w.end, w.start));
+    const n = perpCW(dir);
+    const { leftOffset, rightOffset } = getWallOffsets(
+      w.thicknessMm,
+      w.alignment
+    );
+    const centerOffset = (leftOffset + rightOffset) / 2;
+    const visStart = add(w.start, scale(n, centerOffset));
+    const visEnd = add(w.end, scale(n, centerOffset));
+
+    const cp = closestPointOnSegment(worldPt, visStart, visEnd);
+    const maxDist = Math.max(w.thicknessMm * 1.15, tolMm);
+    if (cp.distance > maxDist) continue;
+
+    if (len >= openingWidthMm + 80) {
+      if (!bestValid || cp.distance < bestValid.d) {
+        bestValid = { wall: w, d: cp.distance, t: cp.t, len };
+      }
+    } else if (!bestShort || cp.distance < bestShort.d) {
+      bestShort = { wall: w, d: cp.distance };
+    }
+  }
+
+  if (bestValid) {
+    const halfRatio = (openingWidthMm / 2 + 40) / bestValid.len;
+    let rawT = bestValid.t;
+    let snappedToMidpoint = false;
+    const midSnapMm = Math.max(90, 10 / Math.max(zoomPxPerMm, 0.004));
+    if (snapEnabled && Math.abs(rawT - 0.5) * bestValid.len <= midSnapMm) {
+      rawT = 0.5;
+      snappedToMidpoint = true;
+    }
+    const offsetRatio = Math.max(halfRatio, Math.min(1 - halfRatio, rawT));
+    return {
+      wall: bestValid.wall,
+      tooShortWall: null,
+      offsetRatio,
+      snappedToMidpoint,
+    };
+  }
+
+  return {
+    wall: null,
+    tooShortWall: bestShort?.wall ?? null,
+    offsetRatio: 0.5,
+    snappedToMidpoint: false,
+  };
+}
+
 export function getOpeningWorldCenter(
   op: Opening,
   walls: WallSegment[]
 ): Point2D | null {
   const host = walls.find((w) => w.id === op.wallId);
   if (!host) return null;
-  return lerp(host.start, host.end, op.offsetRatio);
+  return getOpeningVisualCenter(op, host);
 }
 
 export type { RoomZone };

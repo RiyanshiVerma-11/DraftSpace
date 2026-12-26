@@ -3,6 +3,8 @@ import { X } from 'lucide-react';
 
 const SHORTCUTS = [
   ['V', 'Select / Move wall or furniture'],
+  ['Hold & Drag Room', 'Swap two rooms along with all furniture & fixtures'],
+  ['Drag Door / Window', 'Slide along wall or move onto any other wall'],
   ['W', 'Free-draw walls (type number + Enter for exact length)'],
   ['S', 'Parametric shapes (Square, Rect, L-Shape, U-Shape)'],
   ['O', 'Insert Doors & Windows on walls'],
@@ -11,7 +13,7 @@ const SHORTCUTS = [
   ['E', 'Smart Plumbing & Electrical (MEP) layer'],
   ['B', 'Upload & calibrate Blueprint trace image'],
   ['M', 'Measure tape distance'],
-  ['R', 'Rotate L-Shape cutout or furniture 90°'],
+  ['R', 'Rotate L-Shape cutout / furniture 90°, or flip door swing'],
   ['Space + Drag', 'Pan canvas'],
   ['Ctrl + Z / Ctrl + Y', 'Undo / Redo'],
   ['Del / Backspace', 'Delete selected wall, door, or furniture'],
