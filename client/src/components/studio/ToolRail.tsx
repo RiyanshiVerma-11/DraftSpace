@@ -57,6 +57,7 @@ interface ToolRailProps {
   onChangeMepSubMode?: (mode: 'fixture' | 'run') => void;
   activeSmartPanel?: SmartPanelId | null;
   onToggleSmartPanel?: (panel: SmartPanelId) => void;
+  smartOnly?: boolean;
 }
 
 const TOOLS: Array<{
@@ -138,6 +139,7 @@ export const ToolRail: React.FC<ToolRailProps> = ({
   onChangeMepSubMode,
   activeSmartPanel = null,
   onToggleSmartPanel,
+  smartOnly = false,
 }) => {
   const {
     project,
@@ -227,29 +229,36 @@ export const ToolRail: React.FC<ToolRailProps> = ({
     <div className="flex shrink-0 border-r border-slate-200 bg-white">
       {/* Primary Vertical Rail */}
       <aside className="flex w-[66px] flex-col items-center gap-0.5 overflow-y-auto border-r border-slate-200 bg-slate-50 py-2">
-        {TOOLS.map((t) => {
-          const Icon = t.icon;
-          const active = activeTool === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTool(t.id)}
-              title={`${t.label} (${t.shortcut})`}
-              className={`flex w-[58px] flex-col items-center gap-0.5 rounded-lg py-1 text-[9.5px] leading-tight font-semibold transition ${
-                active
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-white hover:text-slate-900'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span className="whitespace-nowrap">{t.label}</span>
-            </button>
-          );
-        })}
+        {!smartOnly &&
+          TOOLS.map((t) => {
+            const Icon = t.icon;
+            const active = activeTool === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTool(t.id)}
+                title={`${t.label} (${t.shortcut})`}
+                className={`flex w-[58px] flex-col items-center gap-0.5 rounded-lg py-1 text-[9.5px] leading-tight font-semibold transition ${
+                  active
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span className="whitespace-nowrap">{t.label}</span>
+              </button>
+            );
+          })}
 
         {onToggleSmartPanel && (
-          <div className="mt-1.5 flex w-full flex-col items-center gap-0.5 border-t border-slate-200 pt-1.5">
+          <div
+            className={
+              smartOnly
+                ? 'flex w-full flex-col items-center gap-1'
+                : 'mt-1.5 flex w-full flex-col items-center gap-0.5 border-t border-slate-200 pt-1.5'
+            }
+          >
             {SMART_RAIL_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = activeSmartPanel === item.id;
@@ -275,7 +284,7 @@ export const ToolRail: React.FC<ToolRailProps> = ({
       </aside>
 
       {/* Contextual Secondary Tool Drawer */}
-      {showDrawer && (
+      {!smartOnly && showDrawer && (
         <aside className="w-60 overflow-y-auto p-3.5 text-xs">
           {activeTool === 'wall' && (
             <div className="space-y-4">

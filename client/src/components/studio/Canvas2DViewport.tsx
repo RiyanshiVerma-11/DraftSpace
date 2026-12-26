@@ -17,6 +17,8 @@ import {
   buildRoomVastuReport,
   getLivePlacementVastuHint,
 } from '../../core/vastuRules.ts';
+import { auditNbcIndiaCompliance } from '../../core/nbcCompliance.ts';
+import { analyzeBuildingPhysics } from '../../core/buildingPhysics.ts';
 import { VastuInfoPanel } from './VastuInfoPanel.tsx';
 import {
   drawStairAssembly2D,
@@ -111,6 +113,7 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
     selectedRoomId,
     selectedPillarId,
     swapPickSourceRoomId,
+    activeSmartPanel,
     selectedMepId,
     selectedMepRunId,
     showVastuGrid,
@@ -194,6 +197,18 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
   const [hintExpandedId, setHintExpandedId] = useState<string | null>(null);
   const [hintLang, setHintLang] = useState<'en' | 'hinglish'>('hinglish');
   const roomHoldTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setVastuPopoverRoomId((prev) =>
+      prev && prev === selectedRoomId ? prev : null
+    );
+  }, [selectedRoomId, project?.id]);
+
+  useEffect(() => {
+    setHintExpandedId((prev) =>
+      prev && prev === selectedFurnitureId ? prev : null
+    );
+  }, [selectedFurnitureId, project?.id]);
 
   // Blueprint image cache + calibration state
   const underlayImgRef = useRef<HTMLImageElement | null>(null);
@@ -938,6 +953,23 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
         showMepLayer: showMepLayer || activeTool === 'mep',
         showBelowGhost,
         belowFloor,
+        nbcHighlightRoomIds:
+          activeSmartPanel === 'nbc'
+            ? auditNbcIndiaCompliance(project).nonCompliantRoomIds
+            : undefined,
+        climateOverlay:
+          activeSmartPanel === 'climate'
+            ? (() => {
+                const rep = analyzeBuildingPhysics(project);
+                return {
+                  rooms: rep.rooms.map((r) => ({
+                    roomId: r.roomId,
+                    thermalLevel: r.thermalLevel,
+                  })),
+                  airflowPaths: rep.airflowPaths,
+                };
+              })()
+            : null,
         underlayImage: underlayImgRef.current,
         calibrateStart: calStart,
         calibrateEnd: calEnd,

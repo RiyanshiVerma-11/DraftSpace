@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { IndianRupee, Sparkles, X } from 'lucide-react';
 import {
   FINISH_TIERS,
@@ -28,6 +28,11 @@ export const BudgetSliderBar: React.FC<{
   };
   const [activeTierId, setActiveTierId] = useState<FinishTierId>('standard');
   const [targetBudgetInr, setTargetBudgetInr] = useState<number | null>(null);
+
+  useEffect(() => {
+    setTargetBudgetInr(null);
+    setActiveTierId('standard');
+  }, [project?.id]);
 
   const range = useMemo(
     () => (project ? computeBudgetRange(project) : null),

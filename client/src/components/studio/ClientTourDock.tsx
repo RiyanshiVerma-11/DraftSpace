@@ -19,7 +19,7 @@ export const ClientTourDock: React.FC<{
   controlledOpen?: boolean;
   onClosePanel?: () => void;
 }> = ({ controlledOpen, onClosePanel }) => {
-  const { project, selectRoom } = useStudioStore();
+  const { project, triggerTourFocus } = useStudioStore();
   const [internalActive, setInternalActive] = useState(false);
   const isControlled = typeof controlledOpen === 'boolean';
   const active = isControlled ? controlledOpen : internalActive;
@@ -48,7 +48,7 @@ export const ClientTourDock: React.FC<{
 
   useEffect(() => {
     if (!active || !current) return;
-    selectRoom(current.roomId);
+    triggerTourFocus(current.roomId, current.centerMm);
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();

@@ -79,6 +79,7 @@ export const Scene3DView: React.FC<{
     toggleAllFloors3D,
     showMepLayer,
     toggleMepLayer,
+    tourFocusTarget,
   } = useStudioStore();
 
   const navModeRef = useRef(navMode);
@@ -110,6 +111,9 @@ export const Scene3DView: React.FC<{
     pitch: number;
   } | null>(null);
   const lastResetTokenRef = useRef(camResetToken);
+  const tourFocusRef = useRef(tourFocusTarget);
+  tourFocusRef.current = tourFocusTarget;
+  const lastHandledTourNonceRef = useRef<number>(0);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -129,7 +133,10 @@ export const Scene3DView: React.FC<{
         : ORBIT_CAMERA_FOV_DEG;
     const camera = new THREE.PerspectiveCamera(initialFov, aspect, 0.04, 200);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      preserveDrawingBuffer: true,
+    });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = true;
@@ -752,6 +759,15 @@ export const Scene3DView: React.FC<{
       lastTime = now;
 
       if (navModeRef.current === 'walk') {
+        const tf = tourFocusRef.current;
+        if (tf && tf.nonce !== lastHandledTourNonceRef.current) {
+          lastHandledTourNonceRef.current = tf.nonce;
+          const tx = tf.centerMm.x * 0.001;
+          const tz = tf.centerMm.y * 0.001;
+          walkState.glideTarget = { x: tx, z: tz };
+          walkState.yaw = Math.atan2(-(tx - walkState.x), -(tz - walkState.z));
+        }
+
         const cw = container.clientWidth || width;
         const ch = container.clientHeight || height;
         const desiredFov = computeEffectiveWalkFovDeg(
@@ -827,6 +843,11 @@ export const Scene3DView: React.FC<{
         camera.rotation.y = walkState.yaw;
         camera.rotation.x = walkState.pitch;
       } else {
+        const tf = tourFocusRef.current;
+        if (tf && tf.nonce !== lastHandledTourNonceRef.current) {
+          lastHandledTourNonceRef.current = tf.nonce;
+          controls.target.set(tf.centerMm.x * 0.001, 0.7, tf.centerMm.y * 0.001);
+        }
         controls.update();
       }
 

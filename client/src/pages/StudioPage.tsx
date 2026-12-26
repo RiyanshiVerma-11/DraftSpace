@@ -14,7 +14,7 @@ import { InspectorPanel } from '../components/studio/InspectorPanel.tsx';
 import { ShareModal } from '../components/studio/ShareModal.tsx';
 import { ShortcutsModal } from '../components/studio/ShortcutsModal.tsx';
 import { StudioHeader } from '../components/studio/StudioHeader.tsx';
-import { ToolRail, type SmartPanelId } from '../components/studio/ToolRail.tsx';
+import { ToolRail } from '../components/studio/ToolRail.tsx';
 import { BudgetSliderBar } from '../components/studio/BudgetSliderBar.tsx';
 import { NbcComplianceDock } from '../components/studio/NbcComplianceDock.tsx';
 import { PhysicsHeatmapDock } from '../components/studio/PhysicsHeatmapDock.tsx';
@@ -32,6 +32,8 @@ export const StudioPage: React.FC = () => {
   const {
     project,
     viewMode,
+    activeSmartPanel,
+    setActiveSmartPanel,
     saveStatus,
     loadProject,
     setSaveStatus,
@@ -47,7 +49,6 @@ export const StudioPage: React.FC = () => {
   const [exportOpen, setExportOpen] = useState(false);
   const [boqTab, setBoqTab] = useState<'boq' | 'insights' | null>(null);
   const [aiTab, setAiTab] = useState<'prompt' | 'critic' | null>(null);
-  const [activeSmartPanel, setActiveSmartPanel] = useState<SmartPanelId | null>(null);
   const [mepSubMode, setMepSubMode] = useState<'fixture' | 'run'>('fixture');
   const [shareOpen, setShareOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -244,18 +245,17 @@ export const StudioPage: React.FC = () => {
       />
 
       <div className="flex flex-1 overflow-hidden">
-        {viewMode !== '3d' && (
-          <ToolRail
-            shapeDims={shapeDims}
-            onChangeShapeDims={setShapeDims}
-            mepSubMode={mepSubMode}
-            onChangeMepSubMode={setMepSubMode}
-            activeSmartPanel={activeSmartPanel}
-            onToggleSmartPanel={(panel) =>
-              setActiveSmartPanel((prev) => (prev === panel ? null : panel))
-            }
-          />
-        )}
+        <ToolRail
+          shapeDims={shapeDims}
+          onChangeShapeDims={setShapeDims}
+          mepSubMode={mepSubMode}
+          onChangeMepSubMode={setMepSubMode}
+          smartOnly={viewMode === '3d'}
+          activeSmartPanel={activeSmartPanel}
+          onToggleSmartPanel={(panel) =>
+            setActiveSmartPanel(activeSmartPanel === panel ? null : panel)
+          }
+        />
 
         <main
           ref={viewportWrapperRef}

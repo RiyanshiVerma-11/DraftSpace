@@ -111,6 +111,12 @@ interface StudioState {
   selectedRoomId: string | null;
   selectedPillarId: string | null;
   swapPickSourceRoomId: string | null;
+  activeSmartPanel: 'budget' | 'nbc' | 'climate' | 'tour' | 'render' | null;
+  tourFocusTarget: {
+    roomId: string;
+    centerMm: Point2D;
+    nonce: number;
+  } | null;
 
   viewMode: '2d' | 'split' | '3d';
   showAllFloors3D: boolean;
@@ -126,6 +132,10 @@ interface StudioState {
   fitToViewport: (widthPx: number, heightPx: number) => void;
 
   setTool: (tool: StudioTool) => void;
+  setActiveSmartPanel: (
+    panel: 'budget' | 'nbc' | 'climate' | 'tour' | 'render' | null
+  ) => void;
+  triggerTourFocus: (roomId: string, centerMm: Point2D) => void;
   setDrawWallRole: (role: WallRole) => void;
   setWallChainMode: (chain: boolean) => void;
   setCustomDrawThicknessMm: (mm: number | null) => void;
@@ -401,6 +411,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   selectedRoomId: null,
   selectedPillarId: null,
   swapPickSourceRoomId: null,
+  activeSmartPanel: null,
+  tourFocusTarget: null,
   selectedMepId: null,
   selectedMepRunId: null,
 
@@ -499,8 +511,37 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setTool: (activeTool) =>
     set({
       activeTool,
+      activeSmartPanel: null,
       calibratingBlueprint: false,
       swapPickSourceRoomId: null,
+    }),
+  setActiveSmartPanel: (panel) =>
+    set((s) => ({
+      activeSmartPanel: panel,
+      // Close secondary ToolRail drawer if opening a left-anchored smart panel
+      activeTool:
+        panel !== null &&
+        (s.activeTool === 'wall' ||
+          s.activeTool === 'shape' ||
+          s.activeTool === 'opening' ||
+          s.activeTool === 'furniture' ||
+          s.activeTool === 'pillar' ||
+          s.activeTool === 'mep' ||
+          s.activeTool === 'blueprint')
+          ? 'select'
+          : s.activeTool,
+    })),
+  triggerTourFocus: (roomId, centerMm) =>
+    set({
+      selectedRoomId: roomId,
+      selectedWallId: null,
+      selectedOpeningId: null,
+      selectedFurnitureId: null,
+      tourFocusTarget: {
+        roomId,
+        centerMm,
+        nonce: Date.now(),
+      },
     }),
   setDrawWallRole: (drawWallRole) => set({ drawWallRole }),
   setWallChainMode: (wallChainMode) => set({ wallChainMode }),

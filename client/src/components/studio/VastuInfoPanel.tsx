@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bookmark,
@@ -114,6 +114,19 @@ export const VastuInfoPanel: React.FC<{
   const [showSaved, setShowSaved] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
+
+  // Reset per-room AI state when switching rooms or projects so stale data never leaks
+  useEffect(() => {
+    setAiResult(null);
+    setError(null);
+    setJustSaved(false);
+    setCompareOpen(false);
+    setShowSaved(false);
+  }, [room.id, project.id]);
+
+  useEffect(() => {
+    setSavedReports(loadSavedReports(project.id));
+  }, [project.id]);
 
   const report = useMemo(
     () => buildRoomVastuReport(room, project),

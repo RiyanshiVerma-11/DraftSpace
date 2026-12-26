@@ -57,6 +57,11 @@ export interface RenderOverlayState {
   showMepLayer?: boolean;
   showBelowGhost?: boolean;
   belowFloor?: FloorLevel | null;
+  nbcHighlightRoomIds?: string[];
+  climateOverlay?: {
+    rooms: Array<{ roomId: string; thermalLevel: 'cool' | 'comfortable' | 'warm' | 'hot' }>;
+    airflowPaths: Array<{ from: Point2D; to: Point2D }>;
+  } | null;
 
   underlayImage?: HTMLImageElement | null;
   calibrateStart?: Point2D | null;
@@ -387,6 +392,79 @@ export function renderFloorPlan2D(
   // 4c. 3x3 Vastu Mandala & Quadrant Compliance Grid
   if (overlay.showVastuGrid) {
     drawVastuGridOverlay(ctx, project, cam, compass);
+  }
+
+  // 4d. NBC Non-Compliant Highlight & Indian Summer Thermal/Airflow Overlay
+  if (overlay.nbcHighlightRoomIds && overlay.nbcHighlightRoomIds.length > 0) {
+    const warnSet = new Set(overlay.nbcHighlightRoomIds);
+    for (const room of rooms) {
+      if (!warnSet.has(room.id) || room.polygon.length < 3) continue;
+      ctx.save();
+      ctx.fillStyle = 'rgba(225, 29, 72, 0.14)';
+      ctx.strokeStyle = '#BE123C';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      room.polygon.forEach((pt, idx) => {
+        const sp = worldToScreen(pt, cam);
+        if (idx === 0) ctx.moveTo(sp.x, sp.y);
+        else ctx.lineTo(sp.x, sp.y);
+      });
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      const c = worldToScreen(room.center, cam);
+      ctx.fillStyle = '#9F1239';
+      ctx.font = 'bold 10px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('NBC REVIEW', c.x, c.y + 24);
+      ctx.restore();
+    }
+  }
+
+  if (overlay.climateOverlay) {
+    const levelColor: Record<string, string> = {
+      cool: 'rgba(14, 165, 233, 0.14)',
+      comfortable: 'rgba(16, 185, 129, 0.11)',
+      warm: 'rgba(245, 158, 11, 0.16)',
+      hot: 'rgba(239, 68, 68, 0.2)',
+    };
+    for (const cr of overlay.climateOverlay.rooms) {
+      const room = rooms.find((r) => r.id === cr.roomId);
+      if (!room || room.polygon.length < 3) continue;
+      ctx.save();
+      ctx.fillStyle = levelColor[cr.thermalLevel] ?? 'rgba(148,163,184,0.1)';
+      ctx.beginPath();
+      room.polygon.forEach((pt, idx) => {
+        const sp = worldToScreen(pt, cam);
+        if (idx === 0) ctx.moveTo(sp.x, sp.y);
+        else ctx.lineTo(sp.x, sp.y);
+      });
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    for (const path of overlay.climateOverlay.airflowPaths) {
+      const p1 = worldToScreen(path.from, cam);
+      const p2 = worldToScreen(path.to, cam);
+      ctx.save();
+      ctx.strokeStyle = '#0284C7';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const ang = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+      ctx.fillStyle = '#0284C7';
+      ctx.beginPath();
+      ctx.moveTo(p2.x, p2.y);
+      ctx.lineTo(p2.x - Math.cos(ang - 0.45) * 9, p2.y - Math.sin(ang - 0.45) * 9);
+      ctx.lineTo(p2.x - Math.cos(ang + 0.45) * 9, p2.y - Math.sin(ang + 0.45) * 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   // 5. Furniture & Joined Staircase Layer (under walls edges cleanly)
