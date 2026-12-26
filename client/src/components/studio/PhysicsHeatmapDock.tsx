@@ -47,7 +47,7 @@ export const PhysicsHeatmapDock: React.FC<{
       onMouseDown={(e) => e.stopPropagation()}
       className={
         isControlled
-          ? 'fixed left-[74px] bottom-4 z-40 select-text'
+          ? 'fixed left-3 right-3 sm:left-[74px] sm:right-auto bottom-4 z-40 select-text'
           : 'fixed left-[228px] bottom-4 z-40 select-text'
       }
     >
@@ -62,7 +62,7 @@ export const PhysicsHeatmapDock: React.FC<{
           <span>Climate · {report.overallComfortScore}%</span>
         </button>
       ) : (
-        <div className="w-[360px] max-h-[70vh] overflow-y-auto overscroll-contain max-w-[calc(100vw-24px)] rounded-2xl border-2 border-slate-300 bg-white p-3.5 shadow-2xl text-slate-900">
+        <div className="w-full sm:w-[360px] max-h-[70vh] overflow-y-auto overscroll-contain rounded-2xl border-2 border-slate-300 bg-white p-3.5 shadow-2xl text-slate-900">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="flex items-center gap-1.5 text-xs font-bold text-slate-950">

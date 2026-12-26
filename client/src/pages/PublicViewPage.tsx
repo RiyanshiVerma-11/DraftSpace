@@ -264,7 +264,7 @@ export const PublicViewPage: React.FC = () => {
                   panY: ly - (ly - camera.panY) * r,
                 });
               }}
-              className="block h-full w-full cursor-grab active:cursor-grabbing"
+              className="block h-full w-full touch-none cursor-grab active:cursor-grabbing"
             />
             <button
               type="button"

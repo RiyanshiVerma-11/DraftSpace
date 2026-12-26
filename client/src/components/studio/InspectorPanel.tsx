@@ -15,6 +15,7 @@ import {
   Trash2,
   Unlink2,
   Unlock,
+  X,
 } from 'lucide-react';
 import {
   FLOOR_MATERIALS,
@@ -66,7 +67,9 @@ const ROOM_TYPES: RoomType[] = [
 export const InspectorPanel: React.FC<{
   onOpenPlotWizard: () => void;
   onOpenBoq?: (tab?: 'boq' | 'insights') => void;
-}> = ({ onOpenPlotWizard, onOpenBoq }) => {
+  className?: string;
+  onCloseMobile?: () => void;
+}> = ({ onOpenPlotWizard, onOpenBoq, className, onCloseMobile }) => {
   const {
     project,
     selectedWallId,
@@ -155,7 +158,27 @@ export const InspectorPanel: React.FC<{
   const metrics = computePlotMetrics(config);
 
   return (
-    <aside className="w-72 shrink-0 overflow-y-auto border-l border-slate-200 bg-white p-4 text-xs">
+    <aside
+      className={
+        className ??
+        'w-72 shrink-0 overflow-y-auto border-l border-slate-200 bg-white p-4 text-xs'
+      }
+    >
+      {onCloseMobile && (
+        <div className="mb-3 flex items-center justify-between border-b border-slate-200 pb-2 lg:hidden">
+          <span className="text-xs font-extrabold text-slate-900">
+            Properties &amp; Vastu
+          </span>
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            className="rounded-lg p-1 text-slate-600 hover:bg-slate-100"
+            aria-label="Close Inspector"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
       {/* WALL INSPECTOR */}
       {selectedWall && (
         <div className="space-y-4">

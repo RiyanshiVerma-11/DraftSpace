@@ -226,9 +226,9 @@ export const ToolRail: React.FC<ToolRailProps> = ({
   };
 
   return (
-    <div className="flex shrink-0 border-r border-slate-200 bg-white">
+    <div className="relative flex shrink-0 border-r border-slate-200 bg-white">
       {/* Primary Vertical Rail */}
-      <aside className="flex w-[66px] flex-col items-center gap-0.5 overflow-y-auto border-r border-slate-200 bg-slate-50 py-2">
+      <aside className="flex w-[56px] sm:w-[66px] flex-col items-center gap-0.5 overflow-y-auto border-r border-slate-200 bg-slate-50 py-2">
         {!smartOnly &&
           TOOLS.map((t) => {
             const Icon = t.icon;
@@ -239,7 +239,7 @@ export const ToolRail: React.FC<ToolRailProps> = ({
                 type="button"
                 onClick={() => setTool(t.id)}
                 title={`${t.label} (${t.shortcut})`}
-                className={`flex w-[58px] flex-col items-center gap-0.5 rounded-lg py-1 text-[9.5px] leading-tight font-semibold transition ${
+                className={`flex w-12 sm:w-[58px] flex-col items-center gap-0.5 rounded-lg py-1 text-[8.5px] sm:text-[9.5px] leading-tight font-semibold transition ${
                   active
                     ? 'bg-blue-600 text-white shadow-xs'
                     : 'text-slate-600 hover:bg-white hover:text-slate-900'
@@ -268,7 +268,7 @@ export const ToolRail: React.FC<ToolRailProps> = ({
                   type="button"
                   onClick={() => onToggleSmartPanel(item.id)}
                   title={item.title}
-                  className={`flex w-[58px] flex-col items-center gap-0.5 rounded-lg py-1 text-[9.5px] leading-tight font-semibold transition cursor-pointer ${
+                  className={`flex w-12 sm:w-[58px] flex-col items-center gap-0.5 rounded-lg py-1 text-[8.5px] sm:text-[9.5px] leading-tight font-semibold transition cursor-pointer ${
                     active
                       ? item.activeClass
                       : 'text-slate-600 hover:bg-white hover:text-slate-900'
@@ -283,9 +283,21 @@ export const ToolRail: React.FC<ToolRailProps> = ({
         )}
       </aside>
 
-      {/* Contextual Secondary Tool Drawer */}
+      {/* Contextual Secondary Tool Drawer — overlay on mobile (< md), docked on desktop */}
       {!smartOnly && showDrawer && (
-        <aside className="w-60 overflow-y-auto p-3.5 text-xs">
+        <aside className="absolute left-[56px] inset-y-0 z-30 w-60 overflow-y-auto border-r border-slate-200 bg-white p-3.5 text-xs shadow-2xl md:static md:shadow-none">
+          <div className="mb-2 flex items-center justify-between border-b border-slate-100 pb-1.5 md:hidden">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Tool Options
+            </span>
+            <button
+              type="button"
+              onClick={() => setTool('select')}
+              className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700 hover:bg-slate-200"
+            >
+              Done
+            </button>
+          </div>
           {activeTool === 'wall' && (
             <div className="space-y-4">
               <div>

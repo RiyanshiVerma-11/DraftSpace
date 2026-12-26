@@ -197,6 +197,13 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
   const [hintExpandedId, setHintExpandedId] = useState<string | null>(null);
   const [hintLang, setHintLang] = useState<'en' | 'hinglish'>('hinglish');
   const roomHoldTimerRef = useRef<number | null>(null);
+  const touchPointersRef = useRef<Map<number, Point2D>>(new Map());
+  const pinchStartRef = useRef<{
+    distPx: number;
+    midPx: Point2D;
+    origZoom: number;
+    origPan: Point2D;
+  } | null>(null);
 
   useEffect(() => {
     setVastuPopoverRoomId((prev) =>
@@ -1127,7 +1134,7 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
 
   if (!project) return null;
 
-  const getLocalPx = (e: React.MouseEvent): Point2D => {
+  const getLocalPx = (e: React.PointerEvent | React.MouseEvent): Point2D => {
     const rect = canvasRef.current!.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   };
@@ -1153,7 +1160,30 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
     });
   };
 
-  const handleMouseDown = (e: React.MouseEvent) => {
+  const handlePointerDown = (e: React.PointerEvent) => {
+    const targetEl = e.currentTarget as HTMLElement;
+    const localPt = getLocalPx(e);
+    if (e.pointerType === 'touch') {
+      touchPointersRef.current.set(e.pointerId, localPt);
+      if (touchPointersRef.current.size === 2) {
+        clearRoomHoldTimer();
+        dragRef.current = null;
+        const pts = Array.from(touchPointersRef.current.values());
+        pinchStartRef.current = {
+          distPx: Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)),
+          midPx: { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 },
+          origZoom: camera.zoomPxPerMm,
+          origPan: { x: camera.panX, y: camera.panY },
+        };
+        return;
+      }
+    }
+    try {
+      targetEl.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture failure on synthetic events
+    }
+
     setInlineWallEdit(null);
     setInlineRoomEdit(null);
     setZoomMenuOpen(false);
@@ -1546,8 +1576,40 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
     }
   };
 
-  const handleMouseMove = (e: React.MouseEvent) => {
+  const handlePointerMove = (e: React.PointerEvent) => {
     const localPx = getLocalPx(e);
+
+    if (e.pointerType === 'touch' && touchPointersRef.current.has(e.pointerId)) {
+      touchPointersRef.current.set(e.pointerId, localPx);
+      if (touchPointersRef.current.size === 2 && pinchStartRef.current) {
+        const pts = Array.from(touchPointersRef.current.values());
+        const curDist = Math.max(
+          12,
+          Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
+        );
+        const curMid = {
+          x: (pts[0].x + pts[1].x) / 2,
+          y: (pts[0].y + pts[1].y) / 2,
+        };
+        const ps = pinchStartRef.current;
+        const factor = curDist / ps.distPx;
+        const nextCam = computeAnchoredZoomCamera({
+          camera: { zoomPxPerMm: ps.origZoom, panX: ps.origPan.x, panY: ps.origPan.y },
+          nextZoom: ps.origZoom * factor,
+          pivotPx: ps.midPx,
+          viewportW: viewportSize.w,
+          viewportH: viewportSize.h,
+          bounds: plotBounds,
+          anchorToCenterIfOutsideHome: false,
+        });
+        setCamera({
+          zoomPxPerMm: nextCam.zoomPxPerMm,
+          panX: nextCam.panX + (curMid.x - ps.midPx.x),
+          panY: nextCam.panY + (curMid.y - ps.midPx.y),
+        });
+        return;
+      }
+    }
 
     if (dragRef.current) {
       const d = dragRef.current;
@@ -1796,7 +1858,21 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
     }
   };
 
-  const handleMouseUp = (e: React.MouseEvent) => {
+  const handlePointerUp = (e: React.PointerEvent) => {
+    if (e.pointerType === 'touch') {
+      touchPointersRef.current.delete(e.pointerId);
+      if (touchPointersRef.current.size < 2) {
+        pinchStartRef.current = null;
+      }
+    }
+    try {
+      const targetEl = e.currentTarget as HTMLElement;
+      if (targetEl.hasPointerCapture?.(e.pointerId)) {
+        targetEl.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
     clearRoomHoldTimer();
     setDraggingWallId(null);
     setSnapResult(null);
@@ -2029,12 +2105,13 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
     >
       <canvas
         ref={canvasRef}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onDoubleClick={handleDoubleClick}
         onContextMenu={(e) => e.preventDefault()}
-        className="block h-full w-full"
+        className="block h-full w-full touch-none"
       />
 
       {/* Active free-draw typed length / hint HUD (top-center so bottom-left Zoom & bottom-right Sun stay clear) */}

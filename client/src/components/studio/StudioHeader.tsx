@@ -217,7 +217,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   return (
     <header
       ref={headerRef}
-      className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3"
+      className="relative z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 py-1.5 md:h-14 md:flex-nowrap md:px-3 md:py-0"
     >
       {/* Left: Project Navigation + Floor + Undo/Redo + Units + Display */}
       <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">

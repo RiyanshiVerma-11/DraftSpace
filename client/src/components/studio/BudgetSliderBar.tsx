@@ -72,7 +72,7 @@ export const BudgetSliderBar: React.FC<{
       onMouseDown={(e) => e.stopPropagation()}
       className={
         isControlled
-          ? 'fixed left-[74px] bottom-4 z-40 select-text'
+          ? 'fixed left-3 right-3 sm:left-[74px] sm:right-auto bottom-4 z-40 select-text'
           : 'fixed left-3 bottom-4 z-40 select-text'
       }
     >
@@ -87,7 +87,7 @@ export const BudgetSliderBar: React.FC<{
           <span>Budget · {formatInrLakhs(effectiveTarget)}</span>
         </button>
       ) : (
-        <div className="w-[330px] max-w-[calc(100vw-24px)] rounded-2xl border-2 border-slate-300 bg-white p-3.5 shadow-2xl text-slate-900">
+        <div className="w-full sm:w-[330px] rounded-2xl border-2 border-slate-300 bg-white p-3.5 shadow-2xl text-slate-900">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="flex items-center gap-1.5 text-xs font-bold text-slate-950">

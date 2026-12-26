@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { GripVertical } from 'lucide-react';
+import { GripVertical, SlidersHorizontal } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { projectsApi } from '../api/client.ts';
 import { Scene3DView } from '../canvas/Scene3DView.tsx';
@@ -52,6 +52,7 @@ export const StudioPage: React.FC = () => {
   const [mepSubMode, setMepSubMode] = useState<'fixture' | 'run'>('fixture');
   const [shareOpen, setShareOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [splitPercent, setSplitPercent] = useState(50);
   const [draggingSplit, setDraggingSplit] = useState(false);
 
@@ -315,7 +316,40 @@ export const StudioPage: React.FC = () => {
         <InspectorPanel
           onOpenPlotWizard={() => setWizardOpen(true)}
           onOpenBoq={(t = 'boq') => setBoqTab(t)}
+          className="hidden lg:block w-72 shrink-0 overflow-y-auto border-l border-slate-200 bg-white p-4 text-xs"
         />
+
+        {/* Mobile / Tablet Properties Drawer Toggle (< lg screens) */}
+        <button
+          type="button"
+          onClick={() => setMobileInspectorOpen(true)}
+          className="fixed right-3 top-20 z-30 inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white/95 px-3 py-1.5 text-xs font-bold text-slate-900 shadow-lg backdrop-blur-xs hover:bg-slate-50 lg:hidden cursor-pointer"
+          aria-label="Open Properties Panel"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5 text-blue-600" />
+          <span>Properties</span>
+        </button>
+
+        {mobileInspectorOpen && (
+          <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/45 backdrop-blur-[1px] lg:hidden">
+            <div
+              className="flex-1"
+              onClick={() => setMobileInspectorOpen(false)}
+            />
+            <InspectorPanel
+              onOpenPlotWizard={() => {
+                setMobileInspectorOpen(false);
+                setWizardOpen(true);
+              }}
+              onOpenBoq={(t = 'boq') => {
+                setMobileInspectorOpen(false);
+                setBoqTab(t);
+              }}
+              onCloseMobile={() => setMobileInspectorOpen(false)}
+              className="h-full w-[310px] max-w-[90vw] overflow-y-auto border-l border-slate-200 bg-white p-4 text-xs shadow-2xl"
+            />
+          </div>
+        )}
       </div>
 
       {wizardOpen && (

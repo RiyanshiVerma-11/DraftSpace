@@ -98,7 +98,7 @@ export const ClientTourDock: React.FC<{
       onMouseDown={(e) => e.stopPropagation()}
       className={
         isControlled
-          ? 'fixed left-[74px] bottom-4 z-40 select-text'
+          ? 'fixed left-3 right-3 sm:left-[74px] sm:right-auto bottom-4 z-40 select-text'
           : 'fixed left-[334px] bottom-4 z-40 select-text'
       }
     >
@@ -114,7 +114,7 @@ export const ClientTourDock: React.FC<{
         </button>
       ) : (
         current && (
-          <div className="w-[340px] max-w-[calc(100vw-24px)] rounded-2xl border-2 border-violet-300 bg-white p-3.5 shadow-2xl text-slate-900">
+          <div className="w-full sm:w-[340px] rounded-2xl border-2 border-violet-300 bg-white p-3.5 shadow-2xl text-slate-900">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <div className="text-[10px] font-bold uppercase tracking-wider text-violet-800">
