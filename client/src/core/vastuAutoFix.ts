@@ -195,6 +195,22 @@ export function applyDeterministicVastuFixesOnCopy(
     }
   }
 
+  // Keep active floor snapshot in sync so loadProject() opens the corrected furniture
+  if (Array.isArray(fixedProject.floors) && fixedProject.floors.length > 0) {
+    const activeIdx = Math.max(
+      0,
+      Math.min(fixedProject.activeFloorIndex ?? 0, fixedProject.floors.length - 1)
+    );
+    fixedProject.floors = fixedProject.floors.map((fl, idx) =>
+      idx === activeIdx
+        ? {
+            ...fl,
+            furniture: JSON.parse(JSON.stringify(fixedProject.furniture)),
+          }
+        : fl
+    );
+  }
+
   const afterScore = avgScore(fixedProject);
   return { fixedProject, changes, beforeScore, afterScore };
 }

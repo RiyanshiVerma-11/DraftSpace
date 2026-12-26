@@ -100,19 +100,40 @@ function makeProject(): FloorPlanProject {
 }
 
 describe('applyDeterministicVastuFixesOnCopy', () => {
-  it('never mutates original project and improves Vastu score on copy', () => {
+  it('never mutates original project, improves score, and syncs active floor furniture', () => {
     const orig = makeProject();
+    orig.activeFloorIndex = 0;
+    orig.floors = [
+      {
+        id: 'floor-0',
+        name: 'Ground Floor',
+        levelIndex: 0,
+        floorHeightMm: 3048,
+        walls: [],
+        openings: [],
+        rooms: JSON.parse(JSON.stringify(orig.rooms)),
+        furniture: JSON.parse(JSON.stringify(orig.furniture)),
+        pillars: [],
+      },
+    ];
     const res = applyDeterministicVastuFixesOnCopy(orig);
 
     // Original untouched
     expect(orig.name).toBe('My West Plot');
     expect(orig.furniture[0].rotationDeg).toBe(0);
     expect(orig.furniture[1].rotationDeg).toBe(270);
+    expect(orig.floors[0].furniture[0].rotationDeg).toBe(0);
 
-    // Copy updated safely
+    // Copy updated safely (both top-level and active floor snapshot)
     expect(res.fixedProject.name).toBe('My West Plot (Vastu Copy)');
     expect(res.changes.length).toBe(2);
     expect(res.afterScore).toBeGreaterThan(res.beforeScore);
+    expect(res.fixedProject.floors?.[0].furniture[0].rotationDeg).toBe(
+      res.fixedProject.furniture[0].rotationDeg
+    );
+    expect(res.fixedProject.floors?.[0].furniture[1].rotationDeg).toBe(
+      res.fixedProject.furniture[1].rotationDeg
+    );
 
     const bedDir = getFurnitureSemanticDirection(
       res.fixedProject.furniture[0],
