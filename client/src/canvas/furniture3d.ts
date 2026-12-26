@@ -38,6 +38,879 @@ const matGlass = new THREE.MeshStandardMaterial({
   roughness: 0.1,
 });
 const matStoneTop = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.3 });
+const matBrassGold = new THREE.MeshStandardMaterial({
+  color: 0xd9a426,
+  roughness: 0.24,
+  metalness: 0.85,
+});
+const matTeakRich = new THREE.MeshStandardMaterial({
+  color: 0x7c4a26,
+  roughness: 0.52,
+});
+const matTeakTrim = new THREE.MeshStandardMaterial({
+  color: 0x4f2c15,
+  roughness: 0.48,
+});
+const matWarmMarble = new THREE.MeshStandardMaterial({
+  color: 0xfaf6ef,
+  roughness: 0.28,
+});
+const matFlameGlow = new THREE.MeshStandardMaterial({
+  color: 0xffd166,
+  emissive: 0xff8c00,
+  emissiveIntensity: 1.55,
+  roughness: 0.2,
+});
+const matSanctumAura = new THREE.MeshStandardMaterial({
+  color: 0xfef3c7,
+  emissive: 0xf59e0b,
+  emissiveIntensity: 0.55,
+  roughness: 0.4,
+});
+
+let cachedMandalaTex: THREE.CanvasTexture | null = null;
+let cachedJaaliTex: THREE.CanvasTexture | null = null;
+
+function getMandalaBackdropTexture(): THREE.CanvasTexture | null {
+  if (cachedMandalaTex) return cachedMandalaTex;
+  if (typeof document === 'undefined') return null;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const cx = 128;
+  const cy = 132;
+
+  // Warm sanctuary radial gradient
+  const bg = ctx.createRadialGradient(cx, cy, 12, cx, cy, 145);
+  bg.addColorStop(0, '#FEF3C7');
+  bg.addColorStop(0.28, '#D97706');
+  bg.addColorStop(0.62, '#78350F');
+  bg.addColorStop(1, '#3E1F0D');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Ornamental border frame
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.55)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(10, 10, 236, 236);
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(18, 18, 220, 220);
+
+  // Sacred 12-petal lotus mandala rings
+  for (let ring = 0; ring < 2; ring++) {
+    const petals = ring === 0 ? 12 : 8;
+    const rInner = ring === 0 ? 48 : 22;
+    const rOuter = ring === 0 ? 84 : 44;
+    ctx.strokeStyle = ring === 0 ? 'rgba(254, 240, 138, 0.72)' : 'rgba(255, 251, 235, 0.9)';
+    ctx.fillStyle = ring === 0 ? 'rgba(245, 158, 11, 0.25)' : 'rgba(254, 243, 199, 0.35)';
+    ctx.lineWidth = 1.8;
+    for (let i = 0; i < petals; i++) {
+      const a0 = (i * Math.PI * 2) / petals;
+      const aMid = ((i + 0.5) * Math.PI * 2) / petals;
+      const a1 = ((i + 1) * Math.PI * 2) / petals;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a0) * rInner, cy + Math.sin(a0) * rInner);
+      ctx.quadraticCurveTo(
+        cx + Math.cos(aMid) * rOuter,
+        cy + Math.sin(aMid) * rOuter,
+        cx + Math.cos(a1) * rInner,
+        cy + Math.sin(a1) * rInner
+      );
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  // Concentric halo rings
+  for (const r of [20, 50, 88]) {
+    ctx.strokeStyle = 'rgba(254, 249, 195, 0.78)';
+    ctx.lineWidth = r === 50 ? 2 : 1.2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedMandalaTex = tex;
+  return tex;
+}
+
+function getJaaliLatticeTexture(): THREE.CanvasTexture | null {
+  if (cachedJaaliTex) return cachedJaaliTex;
+  if (typeof document === 'undefined') return null;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, 128, 128);
+  ctx.strokeStyle = '#C8925A';
+  ctx.lineWidth = 7;
+
+  // Border frame
+  ctx.strokeRect(3.5, 3.5, 121, 121);
+
+  // Diagonal lattice jaali bars
+  ctx.lineWidth = 5;
+  const step = 32;
+  for (let offset = -128; offset <= 256; offset += step) {
+    ctx.beginPath();
+    ctx.moveTo(offset, 0);
+    ctx.lineTo(offset + 128, 128);
+    ctx.moveTo(offset + 128, 0);
+    ctx.lineTo(offset, 128);
+    ctx.stroke();
+  }
+
+  // Small gold intersection studs
+  ctx.fillStyle = '#F59E0B';
+  for (let x = 16; x < 128; x += 32) {
+    for (let y = 16; y < 128; y += 32) {
+      ctx.beginPath();
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedJaaliTex = tex;
+  return tex;
+}
+
+function buildPujaTemple3D(
+  item: FurnitureItem,
+  w: number,
+  h: number,
+  d: number,
+  customMat: THREE.MeshStandardMaterial | null
+): THREE.Group {
+  const g = new THREE.Group();
+  const isMarble = item.materialId === 'marble';
+  const isDark = item.materialId === 'walnut' || item.materialId === 'matte-black';
+
+  const bodyMat = customMat ?? matTeakRich;
+  const trimMat = isMarble
+    ? new THREE.MeshStandardMaterial({ color: 0xe2d5c3, roughness: 0.35 })
+    : customMat && !isDark
+      ? matTeakTrim
+      : customMat ?? matTeakTrim;
+  const altarMat = isDark ? matWarmMarble : matWarmMarble;
+
+  // Exact vertical budget summing to total height `h`
+  const isCompact = h < 1.15;
+  const baseShare = isCompact ? 0.22 : 0.29;
+  const spireShare = isCompact ? 0.25 : 0.29;
+  const baseH = Math.max(0.08, Math.min(0.78, h * baseShare));
+  const spireH = Math.max(0.10, h * spireShare);
+  const sanctumH = Math.max(0.12, h - baseH - spireH);
+  const sanctumTopY = baseH + sanctumH;
+
+  // 1. Lower Plinth, Storage Cabinet & Marble Altar Slab (0 .. baseH)
+  const plinthH = Math.min(0.07, baseH * 0.22);
+  const slabH = Math.min(0.038, baseH * 0.16);
+  const cabH = Math.max(0.02, baseH - plinthH - slabH);
+
+  g.add(box(w, plinthH, d, trimMat, 0, plinthH / 2, 0));
+  g.add(box(w * 0.94, cabH, d * 0.94, bodyMat, 0, plinthH + cabH / 2, -d * 0.01));
+
+  // Drawer / Cabinet front panels & brass handles when tall enough
+  if (cabH >= 0.12) {
+    const frontZ = -d * 0.01 + (d * 0.94) / 2;
+    const panelW = w * 0.41;
+    const panelH = cabH * 0.72;
+    const panelY = plinthH + cabH / 2;
+    for (const side of [-1, 1]) {
+      g.add(
+        box(
+          panelW,
+          panelH,
+          0.014,
+          trimMat,
+          side * (w * 0.23),
+          panelY,
+          frontZ + 0.006
+        )
+      );
+      const knob = new THREE.Mesh(
+        new THREE.SphereGeometry(Math.min(0.016, panelW * 0.08), 10, 8),
+        matBrassGold
+      );
+      knob.position.set(side * (w * 0.08), panelY, frontZ + 0.02);
+      knob.castShadow = true;
+      g.add(knob);
+    }
+  }
+
+  // Polished Altar Slab (flush back at -d/2, slight chamfered edge at sides/front)
+  g.add(box(w * 0.98, slabH, d * 0.98, altarMat, 0, baseH - slabH / 2, 0));
+
+  // 2. Sanctum Chamber (baseH .. sanctumTopY)
+  const minHoriz = Math.min(w, d);
+  const pillarR = Math.max(0.016, Math.min(0.042, minHoriz * 0.042));
+  const px = w * 0.44;
+  const pz = d * 0.43;
+  const backWallThick = Math.min(0.04, d * 0.08);
+  const backWallZ = -d / 2 + backWallThick / 2;
+
+  // Back wall
+  g.add(
+    box(
+      w * 0.94,
+      sanctumH,
+      backWallThick,
+      bodyMat,
+      0,
+      baseH + sanctumH / 2,
+      backWallZ
+    )
+  );
+
+  // Carved sacred mandala backdrop panel inside sanctum
+  const mandalaTex = getMandalaBackdropTexture();
+  const backdropMat = mandalaTex
+    ? new THREE.MeshStandardMaterial({
+        map: mandalaTex,
+        emissive: new THREE.Color(0x78350f),
+        emissiveIntensity: 0.28,
+        roughness: 0.45,
+      })
+    : matSanctumAura;
+  const backdropW = Math.max(0.12, w * 0.8);
+  const backdropH = Math.max(0.1, sanctumH * 0.84);
+  const backdropMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(backdropW, backdropH),
+    backdropMat
+  );
+  backdropMesh.position.set(
+    0,
+    baseH + sanctumH * 0.48,
+    backWallZ + backWallThick / 2 + 0.004
+  );
+  g.add(backdropMesh);
+
+  // Two-tier Deity Pedestal (Vedi) + Sacred Golden Kalash / Idol Silhouette
+  const step1H = Math.min(0.05, sanctumH * 0.11);
+  const step2H = Math.min(0.045, sanctumH * 0.1);
+  const pedZ = -d * 0.12;
+  g.add(
+    box(
+      w * 0.56,
+      step1H,
+      d * 0.4,
+      altarMat,
+      0,
+      baseH + step1H / 2,
+      pedZ
+    )
+  );
+  g.add(
+    box(
+      w * 0.4,
+      step2H,
+      d * 0.28,
+      trimMat,
+      0,
+      baseH + step1H + step2H / 2,
+      pedZ - d * 0.03
+    )
+  );
+
+  // Glowing golden halo & central sacred brass kalash/symbol on pedestal
+  const pedTopY = baseH + step1H + step2H;
+  const haloR = Math.max(0.05, Math.min(w * 0.18, sanctumH * 0.22));
+  const haloDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(haloR, 24),
+    matSanctumAura
+  );
+  haloDisc.position.set(
+    0,
+    Math.min(sanctumTopY - haloR - 0.04, pedTopY + haloR * 1.15),
+    pedZ - d * 0.12
+  );
+  g.add(haloDisc);
+
+  const idolScale = Math.max(0.45, Math.min(1.3, minHoriz * 1.1));
+  const idolBase = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.04 * idolScale, 0.055 * idolScale, 0.03 * idolScale, 14),
+    matBrassGold
+  );
+  idolBase.position.set(0, pedTopY + 0.015 * idolScale, pedZ - d * 0.03);
+  idolBase.castShadow = true;
+  g.add(idolBase);
+
+  const idolBody = new THREE.Mesh(
+    new THREE.SphereGeometry(0.045 * idolScale, 14, 12),
+    matBrassGold
+  );
+  idolBody.position.set(0, pedTopY + 0.068 * idolScale, pedZ - d * 0.03);
+  idolBody.scale.set(1, 1.25, 1);
+  idolBody.castShadow = true;
+  g.add(idolBody);
+
+  const idolCrown = new THREE.Mesh(
+    new THREE.ConeGeometry(0.024 * idolScale, 0.05 * idolScale, 12),
+    matBrassGold
+  );
+  idolCrown.position.set(0, pedTopY + 0.135 * idolScale, pedZ - d * 0.03);
+  idolCrown.castShadow = true;
+  g.add(idolCrown);
+
+  // Two Glowing Brass Diyas on front corners of altar deck
+  const diyaScale = Math.max(0.65, Math.min(1.25, minHoriz * 1.2));
+  for (const side of [-1, 1]) {
+    const dx = side * Math.min(px - pillarR * 2, w * 0.3);
+    const dz = Math.min(pz - pillarR * 2, d * 0.24);
+    const diyaCup = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.028 * diyaScale, 0.016 * diyaScale, 0.02 * diyaScale, 12),
+      matBrassGold
+    );
+    diyaCup.position.set(dx, baseH + 0.01 * diyaScale, dz);
+    diyaCup.castShadow = true;
+    g.add(diyaCup);
+
+    const flame = new THREE.Mesh(
+      new THREE.ConeGeometry(0.011 * diyaScale, 0.032 * diyaScale, 10),
+      matFlameGlow
+    );
+    flame.position.set(dx, baseH + 0.034 * diyaScale, dz);
+    g.add(flame);
+  }
+
+  // Four Turned Corner Pillars (Stambha)
+  const capH = Math.min(0.045, sanctumH * 0.1);
+  const shaftH = Math.max(0.06, sanctumH - capH * 2);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const cx = sx * px;
+      const cz = sz * pz;
+      // Base & capital blocks
+      g.add(box(pillarR * 2.4, capH, pillarR * 2.4, trimMat, cx, baseH + capH / 2, cz));
+      g.add(
+        box(
+          pillarR * 2.4,
+          capH,
+          pillarR * 2.4,
+          trimMat,
+          cx,
+          sanctumTopY - capH / 2,
+          cz
+        )
+      );
+      // Turned shaft
+      const shaft = new THREE.Mesh(
+        new THREE.CylinderGeometry(pillarR * 0.85, pillarR * 0.95, shaftH, 12),
+        bodyMat
+      );
+      shaft.position.set(cx, baseH + capH + shaftH / 2, cz);
+      shaft.castShadow = true;
+      shaft.receiveShadow = true;
+      g.add(shaft);
+
+      // Decorative brass/trim collar rings
+      for (const frac of [0.22, 0.78]) {
+        const ring = new THREE.Mesh(
+          new THREE.CylinderGeometry(pillarR * 1.12, pillarR * 1.12, Math.min(0.02, shaftH * 0.08), 12),
+          matBrassGold
+        );
+        ring.position.set(cx, baseH + capH + shaftH * frac, cz);
+        g.add(ring);
+      }
+    }
+  }
+
+  // Carved Jaali Side Screens (Left & Right)
+  const jaaliTex = getJaaliLatticeTexture();
+  const jaaliMat = jaaliTex
+    ? new THREE.MeshStandardMaterial({
+        map: jaaliTex,
+        color: isMarble ? 0xf5efe6 : 0xffffff,
+        alphaTest: 0.35,
+        transparent: true,
+        side: THREE.DoubleSide,
+        roughness: 0.55,
+      })
+    : new THREE.MeshStandardMaterial({
+        color: 0xc8925a,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+      });
+  const sideSpanD = Math.max(0.1, pz * 2 - pillarR * 2.4);
+  const sideH = Math.max(0.08, sanctumH * 0.78);
+  for (const sx of [-1, 1]) {
+    const screen = new THREE.Mesh(
+      new THREE.PlaneGeometry(sideSpanD, sideH),
+      jaaliMat
+    );
+    screen.position.set(sx * px, baseH + sideH / 2 + 0.01, 0);
+    screen.rotation.y = Math.PI / 2;
+    g.add(screen);
+  }
+
+  // Front Cusped Arch (Torana) + Hanging Brass Bell (Ghanta)
+  const archSpanW = Math.max(0.14, px * 2 - pillarR * 2.1);
+  const archBarH = Math.max(0.06, Math.min(0.24, sanctumH * 0.24));
+  const archRise = archBarH * 0.72;
+  const pierW = Math.min(0.06, archSpanW * 0.14);
+  const archShape = new THREE.Shape();
+  archShape.moveTo(-archSpanW / 2, archBarH);
+  archShape.lineTo(archSpanW / 2, archBarH);
+  archShape.lineTo(archSpanW / 2, 0);
+  archShape.lineTo(archSpanW / 2 - pierW, 0);
+  archShape.quadraticCurveTo(
+    archSpanW * 0.22,
+    archRise * 0.38,
+    archSpanW * 0.13,
+    archRise * 0.72
+  );
+  archShape.quadraticCurveTo(0, archRise * 1.05, -archSpanW * 0.13, archRise * 0.72);
+  archShape.quadraticCurveTo(
+    -archSpanW * 0.22,
+    archRise * 0.38,
+    -archSpanW / 2 + pierW,
+    0
+  );
+  archShape.lineTo(-archSpanW / 2, 0);
+  archShape.closePath();
+
+  const archThick = Math.min(0.032, d * 0.06);
+  const archGeo = new THREE.ExtrudeGeometry(archShape, {
+    depth: archThick,
+    bevelEnabled: false,
+  });
+  const archMesh = new THREE.Mesh(archGeo, trimMat);
+  archMesh.position.set(0, sanctumTopY - archBarH, pz - archThick / 2);
+  archMesh.castShadow = true;
+  g.add(archMesh);
+
+  // Brass trim strip across front arch header
+  g.add(
+    box(
+      archSpanW,
+      Math.min(0.014, archBarH * 0.12),
+      archThick + 0.008,
+      matBrassGold,
+      0,
+      sanctumTopY - archBarH * 0.1,
+      pz
+    )
+  );
+
+  // Hanging Brass Temple Bell (Ghanta)
+  const bellScale = Math.max(0.55, Math.min(1.2, minHoriz * 1.1));
+  const chainLen = Math.max(0.025, Math.min(0.09, sanctumH * 0.09));
+  const bellAttachY = sanctumTopY - archBarH * 0.22;
+  const bellZ = pz * 0.78;
+  const chain = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.0035, 0.0035, chainLen, 8),
+    matBrassGold
+  );
+  chain.position.set(0, bellAttachY - chainLen / 2, bellZ);
+  g.add(chain);
+
+  const bellPts = [
+    new THREE.Vector2(0.026 * bellScale, 0),
+    new THREE.Vector2(0.017 * bellScale, 0.016 * bellScale),
+    new THREE.Vector2(0.014 * bellScale, 0.034 * bellScale),
+    new THREE.Vector2(0.005 * bellScale, 0.044 * bellScale),
+    new THREE.Vector2(0.001, 0.048 * bellScale),
+  ];
+  const bellMesh = new THREE.Mesh(
+    new THREE.LatheGeometry(bellPts, 14),
+    matBrassGold
+  );
+  bellMesh.position.set(0, bellAttachY - chainLen - 0.046 * bellScale, bellZ);
+  bellMesh.castShadow = true;
+  g.add(bellMesh);
+
+  // 3. Cornice Eaves (Chhajja) & Multi-Tiered Nagara Shikhara Dome Spire (sanctumTopY .. h)
+  const eaveH = Math.max(0.02, spireH * 0.14);
+  g.add(box(w, eaveH, d, trimMat, 0, sanctumTopY + eaveH / 2, 0));
+  g.add(
+    box(
+      w * 0.99,
+      Math.max(0.008, eaveH * 0.22),
+      d * 0.99,
+      matBrassGold,
+      0,
+      sanctumTopY + eaveH + Math.max(0.004, eaveH * 0.11),
+      0
+    )
+  );
+
+  const domeStartY = sanctumTopY + eaveH * 1.22;
+  const domeAvailH = Math.max(0.06, h - domeStartY);
+  const kalashH = Math.max(0.035, domeAvailH * 0.26);
+  const amalakaH = Math.max(0.014, domeAvailH * 0.08);
+  const tiersTotalH = Math.max(0.03, domeAvailH - kalashH - amalakaH);
+
+  // 3 stepped tapered pyramid Shikhara tiers scaled cleanly to w : d aspect
+  const tier1H = tiersTotalH * 0.48;
+  const tier2H = tiersTotalH * 0.32;
+  const tier3H = tiersTotalH * 0.2;
+  const zRatio = d / Math.max(0.1, w);
+  const sqrt2Inv = Math.SQRT1_2;
+
+  const addSpireTier = (
+    yBase: number,
+    tH: number,
+    botScale: number,
+    topScale: number,
+    mat: THREE.Material,
+    withCornerFinials: boolean
+  ) => {
+    const rBot = w * botScale * sqrt2Inv;
+    const rTop = w * topScale * sqrt2Inv;
+    const tierGeo = new THREE.CylinderGeometry(rTop, rBot, tH, 4, 1);
+    tierGeo.rotateY(Math.PI / 4);
+    tierGeo.scale(1, 1, zRatio);
+    tierGeo.computeVertexNormals();
+    tierGeo.computeBoundingBox();
+    const mesh = new THREE.Mesh(tierGeo, mat);
+    mesh.position.set(0, yBase + tH / 2, 0);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    g.add(mesh);
+
+    if (withCornerFinials && tH >= 0.04) {
+      const finR = Math.max(0.008, w * botScale * 0.045);
+      const finH = Math.min(tH * 0.65, finR * 3);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const finial = new THREE.Mesh(
+            new THREE.ConeGeometry(finR, finH, 8),
+            matBrassGold
+          );
+          finial.position.set(
+            sx * (w * botScale * 0.42),
+            yBase + finH / 2,
+            sz * (d * botScale * 0.42)
+          );
+          g.add(finial);
+        }
+      }
+    }
+  };
+
+  addSpireTier(domeStartY, tier1H, 0.9, 0.66, bodyMat, true);
+  addSpireTier(domeStartY + tier1H, tier2H, 0.68, 0.44, trimMat, true);
+  addSpireTier(domeStartY + tier1H + tier2H, tier3H, 0.46, 0.24, bodyMat, false);
+
+  // Ribbed Golden Amalaka Disc
+  const amalakaY = domeStartY + tiersTotalH;
+  const amalakaR = Math.max(0.025, minHoriz * 0.14);
+  const amalaka = new THREE.Mesh(
+    new THREE.CylinderGeometry(amalakaR, amalakaR * 0.92, amalakaH, 16),
+    matBrassGold
+  );
+  amalaka.position.set(0, amalakaY + amalakaH / 2, 0);
+  amalaka.castShadow = true;
+  g.add(amalaka);
+
+  // Sculpted Golden Kalash Finial peaking cleanly at y = h
+  const kalashBaseY = amalakaY + amalakaH;
+  const kR = Math.max(0.018, amalakaR * 0.68);
+  const kalashPts = [
+    new THREE.Vector2(kR * 0.6, 0),
+    new THREE.Vector2(kR, kalashH * 0.28),
+    new THREE.Vector2(kR * 0.45, kalashH * 0.55),
+    new THREE.Vector2(kR * 0.65, kalashH * 0.68),
+    new THREE.Vector2(0.002, kalashH),
+  ];
+  const kalash = new THREE.Mesh(
+    new THREE.LatheGeometry(kalashPts, 16),
+    matBrassGold
+  );
+  kalash.position.set(0, kalashBaseY, 0);
+  kalash.castShadow = true;
+  g.add(kalash);
+
+  return g;
+}
+
+const matSkinTone = new THREE.MeshStandardMaterial({ color: 0xe6b89c, roughness: 0.6 });
+const matHairDark = new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.78 });
+const matPersonTopPrimary = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.72 });
+const matPersonTopSecond = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.72 });
+const matPersonPants = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.78 });
+const matShoes = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55 });
+
+function buildSingleHuman3D(
+  bw: number,
+  bh: number,
+  bd: number,
+  pose: 'standing' | 'walking' | 'seated',
+  topMat: THREE.Material,
+  pantsMat: THREE.Material
+): THREE.Group {
+  const person = new THREE.Group();
+  const bodyDepth = Math.max(0.1, Math.min(bd * 0.45, bw * 0.36));
+  const armR = Math.max(0.022, Math.min(bw * 0.082, bd * 0.14));
+  const legR = Math.max(0.03, Math.min(bw * 0.11, bd * 0.16));
+  const hipX = Math.max(legR * 1.15, bw * 0.145);
+  const shoulderX = Math.max(bw * 0.28, bw * 0.36);
+
+  if (pose === 'seated') {
+    const seatY = bh * 0.36;
+    const upperH = Math.max(0.25, bh - seatY);
+    const headR = Math.max(0.04, Math.min(bw * 0.21, upperH * 0.16));
+    const neckH = upperH * 0.06;
+    const pelvisH = upperH * 0.13;
+    const torsoH = Math.max(0.08, upperH - headR * 2 - neckH - pelvisH);
+
+    // Seated pelvis & upright torso
+    const hipZ = -bd * 0.14;
+    person.add(box(bw * 0.5, pelvisH, bodyDepth, pantsMat, 0, seatY + pelvisH / 2, hipZ));
+    person.add(
+      box(
+        bw * 0.56,
+        torsoH,
+        bodyDepth,
+        topMat,
+        0,
+        seatY + pelvisH + torsoH / 2,
+        hipZ
+      )
+    );
+
+    // Thighs extending forward (+Z) and shins dropping down to y = 0
+    const kneeZ = bd * 0.26;
+    const thighLen = Math.max(0.08, kneeZ - hipZ);
+    const shoeH = Math.min(0.05, seatY * 0.14);
+    const shinLen = Math.max(0.06, seatY - shoeH);
+    for (const side of [-1, 1]) {
+      const thigh = new THREE.Mesh(
+        new THREE.CylinderGeometry(legR * 0.95, legR * 0.85, thighLen, 10),
+        pantsMat
+      );
+      thigh.rotation.x = Math.PI / 2;
+      thigh.position.set(side * hipX, seatY, (hipZ + kneeZ) / 2);
+      thigh.castShadow = true;
+      person.add(thigh);
+
+      const shin = new THREE.Mesh(
+        new THREE.CylinderGeometry(legR * 0.82, legR * 0.72, shinLen, 10),
+        pantsMat
+      );
+      shin.position.set(side * hipX, shoeH + shinLen / 2, kneeZ);
+      shin.castShadow = true;
+      person.add(shin);
+
+      person.add(
+        box(
+          legR * 1.9,
+          shoeH,
+          Math.min(bd * 0.26, 0.22),
+          matShoes,
+          side * hipX,
+          shoeH / 2,
+          kneeZ + 0.03
+        )
+      );
+    }
+
+    // Relaxed seated arms reaching slightly forward
+    const armLen = Math.max(0.1, torsoH * 0.88);
+    const shoulderY = seatY + pelvisH + torsoH - armR * 0.6;
+    for (const side of [-1, 1]) {
+      const arm = new THREE.Mesh(
+        new THREE.CylinderGeometry(armR, armR * 0.85, armLen, 10),
+        topMat
+      );
+      arm.rotation.x = -0.55;
+      arm.position.set(
+        side * shoulderX,
+        shoulderY - armLen * 0.36,
+        hipZ + armLen * 0.25
+      );
+      arm.castShadow = true;
+      person.add(arm);
+    }
+
+    // Neck & Head peaking at exact y = bh
+    const neckY = seatY + pelvisH + torsoH + neckH / 2;
+    const neck = new THREE.Mesh(
+      new THREE.CylinderGeometry(headR * 0.38, headR * 0.44, neckH, 10),
+      matSkinTone
+    );
+    neck.position.set(0, neckY, hipZ);
+    person.add(neck);
+
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(headR, 14, 12),
+      matSkinTone
+    );
+    head.position.set(0, bh - headR, hipZ);
+    head.castShadow = true;
+    person.add(head);
+
+    const hair = new THREE.Mesh(
+      new THREE.SphereGeometry(headR * 1.02, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      matHairDark
+    );
+    hair.position.set(0, bh - headR + headR * 0.05, hipZ - headR * 0.04);
+    hair.rotation.x = -0.25;
+    person.add(hair);
+
+    return person;
+  }
+
+  // Standing or Walking pose (feet at y = 0, crown at y = bh)
+  const headR = Math.max(0.038, Math.min(bw * 0.21, bh * 0.068));
+  const neckH = bh * 0.026;
+  const torsoH = bh * 0.31;
+  const pelvisH = bh * 0.09;
+  const legH = Math.max(0.1, bh - headR * 2 - neckH - torsoH - pelvisH);
+  const shoeH = Math.min(0.055, legH * 0.14);
+  const limbH = Math.max(0.06, legH - shoeH);
+  const shoeLen = Math.min(bd * 0.32, 0.23);
+
+  const strideZ =
+    pose === 'walking' ? Math.min(bd * 0.26, legH * 0.3) : 0;
+
+  for (const side of [-1, 1]) {
+    const zOffset = side === -1 ? strideZ : -strideZ;
+    const legSpan = Math.hypot(limbH, zOffset);
+    const legMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(legR, legR * 0.78, legSpan, 10),
+      pantsMat
+    );
+    legMesh.position.set(side * hipX, shoeH + limbH / 2, zOffset / 2);
+    if (Math.abs(zOffset) > 0.005) {
+      legMesh.rotation.x = -Math.atan2(zOffset, limbH);
+    }
+    legMesh.castShadow = true;
+    person.add(legMesh);
+
+    person.add(
+      box(
+        legR * 1.9,
+        shoeH,
+        shoeLen,
+        matShoes,
+        side * hipX,
+        shoeH / 2,
+        zOffset + 0.025
+      )
+    );
+  }
+
+  // Pelvis & Torso
+  person.add(box(bw * 0.5, pelvisH, bodyDepth * 0.94, pantsMat, 0, legH + pelvisH / 2, 0));
+  person.add(box(bw * 0.58, torsoH, bodyDepth, topMat, 0, legH + pelvisH + torsoH / 2, 0));
+
+  // Shoulders & Arms
+  const armLen = torsoH * 1.05;
+  const shoulderY = legH + pelvisH + torsoH - armR * 0.7;
+  for (const side of [-1, 1]) {
+    const swing = pose === 'walking' ? side * 0.28 : 0;
+    const shoulder = new THREE.Mesh(
+      new THREE.SphereGeometry(armR * 1.12, 10, 8),
+      topMat
+    );
+    shoulder.position.set(side * shoulderX, shoulderY, 0);
+    person.add(shoulder);
+
+    const arm = new THREE.Mesh(
+      new THREE.CylinderGeometry(armR, armR * 0.82, armLen, 10),
+      topMat
+    );
+    arm.rotation.x = swing;
+    arm.position.set(
+      side * shoulderX,
+      shoulderY - Math.cos(swing) * (armLen / 2),
+      -Math.sin(swing) * (armLen / 2)
+    );
+    arm.castShadow = true;
+    person.add(arm);
+
+    const hand = new THREE.Mesh(
+      new THREE.SphereGeometry(armR * 0.88, 8, 8),
+      matSkinTone
+    );
+    hand.position.set(
+      side * shoulderX,
+      shoulderY - Math.cos(swing) * armLen,
+      -Math.sin(swing) * armLen
+    );
+    person.add(hand);
+  }
+
+  // Neck & Head (top touches exact y = bh)
+  const neck = new THREE.Mesh(
+    new THREE.CylinderGeometry(headR * 0.38, headR * 0.45, neckH, 10),
+    matSkinTone
+  );
+  neck.position.set(0, legH + pelvisH + torsoH + neckH / 2, 0);
+  person.add(neck);
+
+  const head = new THREE.Mesh(
+    new THREE.SphereGeometry(headR, 14, 12),
+    matSkinTone
+  );
+  head.position.set(0, bh - headR, 0);
+  head.castShadow = true;
+  person.add(head);
+
+  const hair = new THREE.Mesh(
+    new THREE.SphereGeometry(headR * 1.03, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    matHairDark
+  );
+  hair.position.set(0, bh - headR + headR * 0.05, -headR * 0.05);
+  hair.rotation.x = -0.25;
+  person.add(hair);
+
+  return person;
+}
+
+function buildPerson3D(
+  item: FurnitureItem,
+  w: number,
+  h: number,
+  d: number,
+  customMat: THREE.MeshStandardMaterial | null
+): THREE.Group {
+  const topMat = customMat ?? matPersonTopPrimary;
+  if (item.catalogId === 'person-couple') {
+    const group = new THREE.Group();
+    const p1 = buildSingleHuman3D(
+      w * 0.46,
+      h,
+      d,
+      'standing',
+      topMat,
+      matPersonPants
+    );
+    p1.position.x = -w * 0.25;
+    const p2 = buildSingleHuman3D(
+      w * 0.44,
+      h * 0.94,
+      d,
+      'standing',
+      customMat ?? matPersonTopSecond,
+      matPersonPants
+    );
+    p2.position.x = w * 0.25;
+    group.add(p1, p2);
+    return group;
+  }
+
+  const pose: 'standing' | 'walking' | 'seated' =
+    item.catalogId === 'person-walking'
+      ? 'walking'
+      : item.catalogId === 'person-seated'
+        ? 'seated'
+        : 'standing';
+  return buildSingleHuman3D(w, h, d, pose, topMat, matPersonPants);
+}
 
 /**
  * Builds a detailed procedural multi-part 3D furniture group sized exactly to item dims (in meters).
@@ -45,7 +918,7 @@ const matStoneTop = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness:
 export function buildFurnitureMesh3D(item: FurnitureItem): THREE.Group {
   const g = new THREE.Group();
   const w = Math.max(0.2, item.widthMm * 0.001);
-  const h = Math.max(0.2, Math.min(item.heightMm * 0.001, 2.3));
+  const h = Math.max(0.2, Math.min(item.heightMm * 0.001, 6.0));
   const d = Math.max(0.2, item.depthMm * 0.001);
 
   // Resolve custom furniture finish override when user picks a material/color
@@ -254,6 +1127,14 @@ export function buildFurnitureMesh3D(item: FurnitureItem): THREE.Group {
     g.add(box(w * 0.82, 0.04, d * 0.72, matGlass, 0, h - 0.04, 0));
     g.add(box(0.04, 0.16, 0.04, matMetal, -w * 0.38, h + 0.08, 0));
     return g;
+  }
+
+  if (id.startsWith('puja-temple')) {
+    return buildPujaTemple3D(item, w, h, d, customMat);
+  }
+
+  if (id.startsWith('person-')) {
+    return buildPerson3D(item, w, h, d, customMat);
   }
 
   if (id.startsWith('stairs')) {

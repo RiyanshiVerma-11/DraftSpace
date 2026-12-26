@@ -67,6 +67,8 @@ const VALID_FURNITURE_IDS = [
   'vanity-sink',
   'shower',
   'bathtub',
+  'puja-temple',
+  'puja-temple-compact',
   'stairs-straight',
 ];
 

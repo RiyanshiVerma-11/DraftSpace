@@ -525,36 +525,110 @@ export const InspectorPanel: React.FC<{
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="mb-1 block font-semibold text-slate-700">
-                Width ({unitShort})
-              </label>
-              <UnitNumberInput
-                valueMm={selectedFurniture.widthMm}
-                unit={unit}
-                minMm={150}
-                onChangeMm={(mm) =>
-                  updateFurniture(selectedFurniture.id, { widthMm: mm })
-                }
-                className="font-mono-tabular w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-semibold text-slate-700">
-                Depth ({unitShort})
-              </label>
-              <UnitNumberInput
-                valueMm={selectedFurniture.depthMm}
-                unit={unit}
-                minMm={150}
-                onChangeMm={(mm) =>
-                  updateFurniture(selectedFurniture.id, { depthMm: mm })
-                }
-                className="font-mono-tabular w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-              />
-            </div>
-          </div>
+          {(() => {
+            const isStair = isStairItem(selectedFurniture);
+            const isPuja = selectedFurniture.catalogId.startsWith('puja-temple');
+            const isPerson = selectedFurniture.catalogId.startsWith('person-');
+            return (
+              <>
+                <div
+                  className={`grid gap-2 ${isStair ? 'grid-cols-2' : 'grid-cols-3'}`}
+                >
+                  <div>
+                    <label className="mb-1 block font-semibold text-slate-700">
+                      {isPuja || isPerson
+                        ? `Breadth (${unitShort})`
+                        : `Width (${unitShort})`}
+                    </label>
+                    <UnitNumberInput
+                      aria-label={
+                        isPuja
+                          ? 'Puja Temple Breadth'
+                          : isPerson
+                            ? 'Person Breadth'
+                            : 'Width'
+                      }
+                      valueMm={selectedFurniture.widthMm}
+                      unit={unit}
+                      minMm={150}
+                      maxMm={6000}
+                      onChangeMm={(mm) =>
+                        updateFurniture(selectedFurniture.id, { widthMm: mm })
+                      }
+                      className="font-mono-tabular w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-semibold text-slate-700">
+                      {isPuja || isPerson
+                        ? `Length (${unitShort})`
+                        : `Depth (${unitShort})`}
+                    </label>
+                    <UnitNumberInput
+                      aria-label={
+                        isPuja
+                          ? 'Puja Temple Length'
+                          : isPerson
+                            ? 'Person Length'
+                            : 'Depth'
+                      }
+                      valueMm={selectedFurniture.depthMm}
+                      unit={unit}
+                      minMm={150}
+                      maxMm={6000}
+                      onChangeMm={(mm) =>
+                        updateFurniture(selectedFurniture.id, { depthMm: mm })
+                      }
+                      className="font-mono-tabular w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                    />
+                  </div>
+                  {!isStair && (
+                    <div>
+                      <label className="mb-1 block font-semibold text-slate-700">
+                        Height ({unitShort})
+                      </label>
+                      <UnitNumberInput
+                        aria-label={
+                          isPuja
+                            ? 'Puja Temple Height'
+                            : isPerson
+                              ? 'Person Height'
+                              : 'Height'
+                        }
+                        valueMm={selectedFurniture.heightMm}
+                        unit={unit}
+                        minMm={200}
+                        maxMm={6000}
+                        onChangeMm={(mm) =>
+                          updateFurniture(selectedFurniture.id, { heightMm: mm })
+                        }
+                        className="font-mono-tabular w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {isPuja && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-2 text-[11px] leading-snug text-amber-900">
+                    <span className="font-semibold">Mandir Placement:</span> Place
+                    against a solid wall in the North-East (Ishan) zone; press{' '}
+                    <kbd className="rounded border border-amber-300 bg-white px-1 font-mono text-[10px]">
+                      R
+                    </kbd>{' '}
+                    to rotate the front opening.
+                  </div>
+                )}
+
+                {isPerson && (
+                  <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 py-2 text-[11px] leading-snug text-sky-900">
+                    <span className="font-semibold">Space Gauge:</span> Solid
+                    silhouette shows real body footprint; outer dashed ring shows
+                    comfortable movement clearance (~26 cm total buffer).
+                  </div>
+                )}
+              </>
+            );
+          })()}
 
           <div>
             <div className="mb-1 flex items-center justify-between">

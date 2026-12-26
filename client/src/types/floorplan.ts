@@ -206,6 +206,8 @@ export type FurnitureCategory =
   | 'bedroom'
   | 'dining-kitchen'
   | 'bathroom'
+  | 'puja'
+  | 'people'
   | 'circulation';
 
 export type FurnitureMaterialId =

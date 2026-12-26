@@ -104,7 +104,12 @@ export function analyzeSpaceErgonomics(
     const clearanceR = op.widthMm * 0.45;
 
     for (const item of furniture) {
-      if (item.catalogId.startsWith('stairs')) continue;
+      if (
+        item.catalogId.startsWith('stairs') ||
+        item.catalogId.startsWith('person-')
+      ) {
+        continue;
+      }
       if (distPointToFurniture(swingCenter, item) < clearanceR - 40) {
         issues.push({
           id: `swing-${op.id}-${item.id}`,
@@ -130,6 +135,7 @@ export function analyzeSpaceErgonomics(
     const winCenter = lerp(host.start, host.end, op.offsetRatio);
 
     for (const item of furniture) {
+      if (item.catalogId.startsWith('person-')) continue;
       if (item.heightMm < op.sillHeightMm + 180) continue;
       const d = distPointToFurniture(winCenter, item);
       if (d <= host.thicknessMm / 2 + 260) {

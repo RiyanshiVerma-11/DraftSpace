@@ -131,6 +131,17 @@ export function generateAutoFurnishForRoom(
 
   const type = room.type;
 
+  if (/\b(?:puja|pooja|mandir|temple|prayer)\b/i.test(room.name)) {
+    const pujaCat = catalogById('puja-temple');
+    pushIfInside(
+      'puja-temple',
+      b.cx,
+      b.minY + pad * 0.6 + pujaCat.depthMm / 2,
+      0
+    );
+    return items;
+  }
+
   if (type === 'bedroom' || type === 'custom') {
     const bedId = b.w >= 3000 && b.h >= 3000 ? 'bed-queen' : 'bed-single';
     const bedCat = catalogById(bedId);

@@ -863,6 +863,13 @@ export function generateFloorPlanFromPrompt(
         target: { x: serviceW, y: (yBath2End + yPujaEnd) / 2 },
         widthMm: 762,
       });
+      const mandir = makeCatalogFurn(
+        'puja-temple-compact',
+        bw + 340,
+        (yBath2End + yPujaEnd) / 2,
+        270
+      );
+      if (mandir) furniture.push(mandir);
     }
 
     // Kitchen fixtures cleanly tucked vertically along left wall inside Kitchen zone

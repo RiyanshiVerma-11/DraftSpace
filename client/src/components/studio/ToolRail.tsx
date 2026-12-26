@@ -73,6 +73,8 @@ const CATEGORIES: Array<{ id: FurnitureCategory; label: string }> = [
   { id: 'bedroom', label: 'Bedroom' },
   { id: 'dining-kitchen', label: 'Dining & Kitchen' },
   { id: 'bathroom', label: 'Bathroom' },
+  { id: 'puja', label: 'Puja Temple' },
+  { id: 'people', label: 'People' },
   { id: 'circulation', label: 'Stairs' },
 ];
 
@@ -592,6 +594,12 @@ export const ToolRail: React.FC<ToolRailProps> = ({
               </div>
 
               <div className="space-y-1.5">
+                {furnCat === 'people' && (
+                  <p className="rounded-lg border border-sky-200 bg-sky-50/80 px-2.5 py-2 text-[10.5px] leading-snug text-sky-900">
+                    Insert human-scale figures to test walking clearances,
+                    corridors, and seating room in 2D &amp; 3D (press R to rotate).
+                  </p>
+                )}
                 {FURNITURE_CATALOG.filter((f) => f.category === furnCat).map(
                   (item) => (
                     <div
@@ -611,8 +619,9 @@ export const ToolRail: React.FC<ToolRailProps> = ({
                           {item.name}
                         </div>
                         <div className="font-mono-tabular mt-0.5 text-[10px] text-slate-500">
-                          {formatLength(item.widthMm, unit)} ×{' '}
-                          {formatLength(item.depthMm, unit)}
+                          {item.category === 'puja' || item.category === 'people'
+                            ? `B ${formatLength(item.widthMm, unit)} × L ${formatLength(item.depthMm, unit)} × H ${formatLength(item.heightMm, unit)}`
+                            : `${formatLength(item.widthMm, unit)} × ${formatLength(item.depthMm, unit)}`}
                         </div>
                       </button>
                       <button

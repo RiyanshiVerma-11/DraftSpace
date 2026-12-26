@@ -1009,15 +1009,63 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
             const sy = camera.panY + pointerWorld.y * camera.zoomPxPerMm;
             const wPx = cat.widthMm * camera.zoomPxPerMm;
             const dPx = cat.depthMm * camera.zoomPxPerMm;
+            const isPuja = cat.catalogId.startsWith('puja-temple');
+            const isPerson = cat.catalogId.startsWith('person-');
             ctx.save();
             ctx.translate(sx, sy);
             ctx.rotate((furnGhostRot * Math.PI) / 180);
-            ctx.fillStyle = 'rgba(37, 99, 235, 0.16)';
-            ctx.strokeStyle = '#2563EB';
-            ctx.lineWidth = 1.5;
-            ctx.setLineDash([4, 3]);
-            ctx.fillRect(-wPx / 2, -dPx / 2, wPx, dPx);
-            ctx.strokeRect(-wPx / 2, -dPx / 2, wPx, dPx);
+            if (isPerson) {
+              const padPx = 130 * camera.zoomPxPerMm;
+              ctx.fillStyle = 'rgba(14, 165, 233, 0.16)';
+              ctx.strokeStyle = '#0284C7';
+              ctx.lineWidth = 1.5;
+              ctx.setLineDash([4, 3]);
+              ctx.beginPath();
+              ctx.ellipse(
+                0,
+                0,
+                Math.max(4, wPx / 2 + padPx),
+                Math.max(4, dPx / 2 + padPx),
+                0,
+                0,
+                Math.PI * 2
+              );
+              ctx.fill();
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.beginPath();
+              ctx.ellipse(
+                0,
+                0,
+                Math.max(3, wPx * 0.45),
+                Math.max(2.5, dPx * 0.36),
+                0,
+                0,
+                Math.PI * 2
+              );
+              ctx.stroke();
+              ctx.fillStyle = '#0369A1';
+              ctx.beginPath();
+              ctx.arc(0, 0, Math.max(2.5, Math.min(wPx, dPx) * 0.2), 0, Math.PI * 2);
+              ctx.fill();
+            } else {
+              ctx.fillStyle = isPuja
+                ? 'rgba(217, 119, 6, 0.18)'
+                : 'rgba(37, 99, 235, 0.16)';
+              ctx.strokeStyle = isPuja ? '#D97706' : '#2563EB';
+              ctx.lineWidth = 1.5;
+              ctx.setLineDash([4, 3]);
+              ctx.fillRect(-wPx / 2, -dPx / 2, wPx, dPx);
+              ctx.strokeRect(-wPx / 2, -dPx / 2, wPx, dPx);
+              if (isPuja) {
+                ctx.setLineDash([]);
+                ctx.lineWidth = 2.2;
+                ctx.beginPath();
+                ctx.moveTo(-wPx * 0.28, dPx / 2);
+                ctx.lineTo(wPx * 0.28, dPx / 2);
+                ctx.stroke();
+              }
+            }
             ctx.restore();
           }
         }

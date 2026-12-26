@@ -9,11 +9,20 @@ import {
   Eye,
   Footprints,
   Layers,
+  Maximize2,
+  Minimize2,
   Orbit,
   RotateCcw,
   RotateCw,
   Shield,
 } from 'lucide-react';
+import {
+  DEFAULT_WALK_FOV_DEG,
+  ORBIT_CAMERA_FOV_DEG,
+  computeDefaultWalkPose,
+  computeEffectiveWalkFovDeg,
+  computeHorizontalFovDeg,
+} from '../core/cameraMath.ts';
 import {
   closestPointOnSegment,
   dist,
@@ -43,7 +52,14 @@ interface MiniMapPose {
   xMm: number;
   yMm: number;
   yawRad: number;
+  hFovDeg: number;
 }
+
+const WALK_FOV_PRESETS = [
+  { label: 'Normal', fov: 68 },
+  { label: 'Wide', fov: DEFAULT_WALK_FOV_DEG },
+  { label: 'Ultra', fov: 96 },
+] as const;
 
 export const Scene3DView: React.FC<{
   project: FloorPlanProject;
@@ -52,14 +68,23 @@ export const Scene3DView: React.FC<{
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [cutaway, setCutaway] = useState(false);
   const [navMode, setNavMode] = useState<'orbit' | 'walk'>('orbit');
+  const [walkFovDeg, setWalkFovDeg] = useState<number>(DEFAULT_WALK_FOV_DEG);
   const [solidWalls, setSolidWalls] = useState(true);
   const [camResetToken, setCamResetToken] = useState(0);
   const [miniPose, setMiniPose] = useState<MiniMapPose | null>(null);
-  const { showAllFloors3D, toggleAllFloors3D, showMepLayer, toggleMepLayer } =
-    useStudioStore();
+  const {
+    viewMode,
+    setViewMode,
+    showAllFloors3D,
+    toggleAllFloors3D,
+    showMepLayer,
+    toggleMepLayer,
+  } = useStudioStore();
 
   const navModeRef = useRef(navMode);
   navModeRef.current = navMode;
+  const walkFovRef = useRef(walkFovDeg);
+  walkFovRef.current = walkFovDeg;
   const solidWallsRef = useRef(solidWalls);
   solidWallsRef.current = solidWalls;
 
@@ -97,7 +122,12 @@ export const Scene3DView: React.FC<{
     scene.background = new THREE.Color('#E8EEF5');
     scene.fog = new THREE.Fog('#E8EEF5', 28, 95);
 
-    const camera = new THREE.PerspectiveCamera(48, width / height, 0.08, 200);
+    const aspect = width / Math.max(1, height);
+    const initialFov =
+      navModeRef.current === 'walk'
+        ? computeEffectiveWalkFovDeg(walkFovRef.current, aspect)
+        : ORBIT_CAMERA_FOV_DEG;
+    const camera = new THREE.PerspectiveCamera(initialFov, aspect, 0.04, 200);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -119,19 +149,17 @@ export const Scene3DView: React.FC<{
     const centerZ = plotL / 2;
     const maxSpan = Math.max(plotW, plotL, 6);
 
-    // Walk camera state (eye level 1.65 m)
-    const walkStart = rooms[0]
-      ? { x: rooms[0].center.x * 0.001, z: rooms[0].center.y * 0.001 }
-      : { x: centerX, z: centerZ };
+    // Walk camera state (eye level 1.65 m, facing open central space)
+    const defaultWalk = computeDefaultWalkPose(rooms, centerX, centerZ);
     const shouldResetCam = lastResetTokenRef.current !== camResetToken;
     lastResetTokenRef.current = camResetToken;
 
     const walkState = {
-      x: !shouldResetCam && savedWalkRef.current ? savedWalkRef.current.x : walkStart.x,
-      y: 1.65,
-      z: !shouldResetCam && savedWalkRef.current ? savedWalkRef.current.z : walkStart.z,
-      yaw: !shouldResetCam && savedWalkRef.current ? savedWalkRef.current.yaw : 0,
-      pitch: !shouldResetCam && savedWalkRef.current ? savedWalkRef.current.pitch : -0.04,
+      x: !shouldResetCam && savedWalkRef.current ? savedWalkRef.current.x : defaultWalk.x,
+      y: defaultWalk.y,
+      z: !shouldResetCam && savedWalkRef.current ? savedWalkRef.current.z : defaultWalk.z,
+      yaw: !shouldResetCam && savedWalkRef.current ? savedWalkRef.current.yaw : defaultWalk.yaw,
+      pitch: !shouldResetCam && savedWalkRef.current ? savedWalkRef.current.pitch : defaultWalk.pitch,
       stepPhase: 0,
       glideTarget: null as { x: number; z: number } | null,
       dragging: false,
@@ -180,8 +208,12 @@ export const Scene3DView: React.FC<{
     const keys = new Set<string>();
 
     const applyCameraMode = () => {
+      const curAspect =
+        (container.clientWidth || width) / Math.max(1, container.clientHeight || height);
       if (navModeRef.current === 'orbit') {
         controls.enabled = true;
+        camera.fov = ORBIT_CAMERA_FOV_DEG;
+        camera.updateProjectionMatrix();
         if (!shouldResetCam && savedOrbitRef.current) {
           camera.position.set(...savedOrbitRef.current.pos);
           controls.target.set(...savedOrbitRef.current.target);
@@ -196,6 +228,8 @@ export const Scene3DView: React.FC<{
         controls.update();
       } else {
         controls.enabled = false;
+        camera.fov = computeEffectiveWalkFovDeg(walkFovRef.current, curAspect);
+        camera.updateProjectionMatrix();
         camera.position.set(walkState.x, walkState.y, walkState.z);
         camera.rotation.order = 'YXZ';
         camera.rotation.y = walkState.yaw;
@@ -687,9 +721,22 @@ export const Scene3DView: React.FC<{
     const onKeyUp = (e: KeyboardEvent) => {
       keys.delete(e.key.toLowerCase());
     };
+    const onWheel = (e: WheelEvent) => {
+      if (navModeRef.current !== 'walk') return;
+      e.preventDefault();
+      const delta = e.deltaY > 0 ? 3 : -3;
+      const nextBase = Math.max(58, Math.min(100, walkFovRef.current + delta));
+      walkFovRef.current = nextBase;
+      setWalkFovDeg(nextBase);
+      const cw = container.clientWidth || width;
+      const ch = container.clientHeight || height;
+      camera.fov = computeEffectiveWalkFovDeg(nextBase, cw / Math.max(1, ch));
+      camera.updateProjectionMatrix();
+    };
 
     dom.addEventListener('pointerdown', onPointerDown);
     dom.addEventListener('dblclick', onDblClick);
+    dom.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('keydown', onKeyDown);
@@ -705,6 +752,16 @@ export const Scene3DView: React.FC<{
       lastTime = now;
 
       if (navModeRef.current === 'walk') {
+        const cw = container.clientWidth || width;
+        const ch = container.clientHeight || height;
+        const desiredFov = computeEffectiveWalkFovDeg(
+          walkFovRef.current,
+          cw / Math.max(1, ch)
+        );
+        if (Math.abs(camera.fov - desiredFov) > 0.2) {
+          camera.fov = desiredFov;
+          camera.updateProjectionMatrix();
+        }
         const pad = walkPadRef.current;
         const speed = (keys.has('shift') ? 4.4 : 2.5) * dt;
         const turnSpeed = 1.9 * dt;
@@ -782,6 +839,7 @@ export const Scene3DView: React.FC<{
           xMm: camera.position.x * 1000,
           yMm: camera.position.z * 1000,
           yawRad: Math.atan2(lookDir.z, lookDir.x),
+          hFovDeg: computeHorizontalFovDeg(camera.fov, camera.aspect),
         });
       }
 
@@ -793,7 +851,14 @@ export const Scene3DView: React.FC<{
       const cw = container.clientWidth;
       const ch = container.clientHeight;
       if (cw > 10 && ch > 10) {
-        camera.aspect = cw / ch;
+        const nextAspect = cw / ch;
+        camera.aspect = nextAspect;
+        if (navModeRef.current === 'walk') {
+          camera.fov = computeEffectiveWalkFovDeg(
+            walkFovRef.current,
+            nextAspect
+          );
+        }
         camera.updateProjectionMatrix();
         renderer.setSize(cw, ch);
       }
@@ -819,6 +884,7 @@ export const Scene3DView: React.FC<{
       obs.disconnect();
       dom.removeEventListener('pointerdown', onPointerDown);
       dom.removeEventListener('dblclick', onDblClick);
+      dom.removeEventListener('wheel', onWheel);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('keydown', onKeyDown);
@@ -915,6 +981,27 @@ export const Scene3DView: React.FC<{
         {navMode === 'walk' && (
           <>
             <div className="h-4 w-px bg-slate-200" />
+            <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+              {WALK_FOV_PRESETS.map((preset) => {
+                const active = Math.abs(walkFovDeg - preset.fov) <= 5;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setWalkFovDeg(preset.fov)}
+                    title={`Set Walk view angle (${preset.fov}°)`}
+                    className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${
+                      active
+                        ? 'bg-blue-600 text-white shadow-2xs'
+                        : 'text-slate-600 hover:bg-white'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
             <button
               type="button"
               onClick={() => setSolidWalls((v) => !v)}
@@ -929,6 +1016,31 @@ export const Scene3DView: React.FC<{
               <span>{solidWalls ? 'Solid Walls' : 'Pass Through'}</span>
             </button>
           </>
+        )}
+
+        {(viewMode === 'split' || (compact && viewMode !== '3d') || (!compact && viewMode === '3d')) && (
+          <button
+            type="button"
+            onClick={() => setViewMode(compact ? '3d' : 'split')}
+            title={
+              compact
+                ? 'Expand 3D Walkthrough to full screen'
+                : 'Return to 2D + 3D Split View'
+            }
+            className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100"
+          >
+            {compact ? (
+              <>
+                <Maximize2 className="h-3.5 w-3.5 text-blue-600" />
+                <span>Full 3D</span>
+              </>
+            ) : (
+              <>
+                <Minimize2 className="h-3.5 w-3.5 text-slate-600" />
+                <span>Split</span>
+              </>
+            )}
+          </button>
         )}
       </div>
 
@@ -1069,17 +1181,25 @@ export const Scene3DView: React.FC<{
                 />
               );
             })}
-            {miniPose && (
-              <g
-                transform={`translate(${miniPose.xMm}, ${miniPose.yMm}) rotate(${(miniPose.yawRad * 180) / Math.PI})`}
-              >
-                <path
-                  d="M0,0 L2600,-1200 L2600,1200 Z"
-                  fill="rgba(37, 99, 235, 0.25)"
-                />
-                <circle cx="0" cy="0" r="350" fill="#2563EB" stroke="#FFFFFF" strokeWidth="140" />
-              </g>
-            )}
+            {miniPose && (() => {
+              const halfRad = Math.min(
+                1.25,
+                Math.max(0.35, ((miniPose.hFovDeg || 80) * Math.PI) / 360)
+              );
+              const coneLen = 2800;
+              const coneHalfW = Math.round(Math.tan(halfRad) * coneLen);
+              return (
+                <g
+                  transform={`translate(${miniPose.xMm}, ${miniPose.yMm}) rotate(${(miniPose.yawRad * 180) / Math.PI})`}
+                >
+                  <path
+                    d={`M0,0 L${coneLen},${-coneHalfW} L${coneLen},${coneHalfW} Z`}
+                    fill="rgba(37, 99, 235, 0.25)"
+                  />
+                  <circle cx="0" cy="0" r="350" fill="#2563EB" stroke="#FFFFFF" strokeWidth="140" />
+                </g>
+              );
+            })()}
           </svg>
         </div>
       )}
@@ -1090,7 +1210,7 @@ export const Scene3DView: React.FC<{
       {/* Top-Right Controls Hint */}
       <div className="pointer-events-none absolute top-4 right-4 z-10 hidden rounded-full border border-slate-200 bg-white/90 px-3 py-1 text-[11px] font-medium text-slate-600 shadow-xs xl:block">
         {navMode === 'walk'
-          ? 'Hold ↑ or WASD to move · Drag to look · Dbl-click floor'
+          ? 'Hold ↑ or WASD to move · Drag to look · Scroll to widen view'
           : 'Drag to orbit · Scroll to zoom'}
       </div>
     </div>

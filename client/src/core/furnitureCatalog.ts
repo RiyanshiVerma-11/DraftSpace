@@ -249,6 +249,66 @@ export const FURNITURE_CATALOG: FurnitureCatalogEntry[] = [
     heightMm: 550,
   },
 
+  // Puja / Sacred
+  {
+    catalogId: 'puja-temple',
+    name: 'Puja Temple (Mandir)',
+    category: 'puja',
+    widthMm: 1067, // 3.5 ft breadth
+    depthMm: 610, // 2 ft length/depth
+    heightMm: 2134, // 7 ft height
+  },
+  {
+    catalogId: 'puja-temple-compact',
+    name: 'Compact Puja Mandir',
+    category: 'puja',
+    widthMm: 762, // 2.5 ft breadth
+    depthMm: 457, // 1.5 ft length/depth
+    heightMm: 1372, // 4.5 ft height
+  },
+
+  // People (Human Scale & Space Checkers)
+  {
+    catalogId: 'person-standing',
+    name: 'Person (Standing)',
+    category: 'people',
+    widthMm: 520, // ~20.5 in shoulder breadth
+    depthMm: 340, // ~13.4 in body depth
+    heightMm: 1700, // ~5'7" standing height
+  },
+  {
+    catalogId: 'person-walking',
+    name: 'Person (Walking)',
+    category: 'people',
+    widthMm: 540,
+    depthMm: 640, // forward stride space
+    heightMm: 1700,
+  },
+  {
+    catalogId: 'person-seated',
+    name: 'Person (Seated)',
+    category: 'people',
+    widthMm: 520,
+    depthMm: 620, // seated leg & lap clearance
+    heightMm: 1260,
+  },
+  {
+    catalogId: 'person-couple',
+    name: 'Two People (Side-by-Side)',
+    category: 'people',
+    widthMm: 1060, // two adults passing / standing together
+    depthMm: 400,
+    heightMm: 1700,
+  },
+  {
+    catalogId: 'person-child',
+    name: 'Child',
+    category: 'people',
+    widthMm: 400,
+    depthMm: 280,
+    heightMm: 1200,
+  },
+
   // Circulation
   {
     catalogId: 'stairs-straight',

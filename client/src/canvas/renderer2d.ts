@@ -1607,9 +1607,22 @@ function drawFurnitureItem2D(
   ctx.translate(scr.x, scr.y);
   ctx.rotate((item.rotationDeg * Math.PI) / 180);
 
+  const isPuja = item.catalogId.startsWith('puja-temple');
+  const isPerson = item.catalogId.startsWith('person-');
+
+  if (isPerson) {
+    drawPersonItem2D(ctx, item, w, d, z, selected);
+    ctx.restore();
+    return;
+  }
+
   // Base footprint box
-  ctx.fillStyle = selected ? 'rgba(219, 234, 254, 0.9)' : '#F8FAFC';
-  ctx.strokeStyle = selected ? '#2563EB' : '#64748B';
+  ctx.fillStyle = selected
+    ? 'rgba(219, 234, 254, 0.9)'
+    : isPuja
+      ? '#FFFBEB'
+      : '#F8FAFC';
+  ctx.strokeStyle = selected ? '#2563EB' : isPuja ? '#B45309' : '#64748B';
   ctx.lineWidth = selected ? 1.8 : 1;
   ctx.beginPath();
   ctx.roundRect(-w / 2, -d / 2, w, d, Math.min(4, w * 0.08));
@@ -1617,7 +1630,7 @@ function drawFurnitureItem2D(
   ctx.stroke();
 
   // Architectural glyph details by catalogId
-  ctx.strokeStyle = selected ? '#1D4ED8' : '#94A3B8';
+  ctx.strokeStyle = selected ? '#1D4ED8' : isPuja ? '#D97706' : '#94A3B8';
   ctx.lineWidth = 0.9;
 
   if (item.catalogId.startsWith('bed')) {
@@ -1684,17 +1697,171 @@ function drawFurnitureItem2D(
     ctx.beginPath();
     ctx.roundRect(-w * 0.42, -d * 0.36, w * 0.84, d * 0.72, d * 0.2);
     ctx.stroke();
+  } else if (isPuja) {
+    // Stepped inner cornice border + 4 corner pillars + shikhara mandala + front entry mark
+    ctx.strokeRect(-w * 0.42, -d * 0.42, w * 0.84, d * 0.84);
+    const pr = Math.max(1.8, Math.min(w, d) * 0.07);
+    ctx.fillStyle = selected ? '#1D4ED8' : '#92400E';
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        ctx.fillRect(
+          sx * (w * 0.42) - pr / 2,
+          sy * (d * 0.42) - pr / 2,
+          pr,
+          pr
+        );
+      }
+    }
+
+    // Concentric Shikhara / Kalash top-down mandala projection
+    const mr = Math.max(4, Math.min(w, d) * 0.26);
+    ctx.beginPath();
+    ctx.arc(0, 0, mr, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 8-point sacred temple spire star
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      const r = k % 2 === 0 ? mr : mr * 0.55;
+      const vx = Math.cos(a) * r;
+      const vy = Math.sin(a) * r;
+      if (k === 0) ctx.moveTo(vx, vy);
+      else ctx.lineTo(vx, vy);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    // Center golden Kalash dot
+    ctx.fillStyle = selected ? '#2563EB' : '#D97706';
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(1.8, mr * 0.24), 0, Math.PI * 2);
+    ctx.fill();
+
+    // Front open entry threshold bar along +d/2
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.26, d * 0.48);
+    ctx.lineTo(w * 0.26, d * 0.48);
+    ctx.stroke();
   }
 
   // Name label inside large furniture
   if (w > 34 && d > 18) {
-    ctx.fillStyle = selected ? '#1D4ED8' : '#475569';
+    ctx.fillStyle = selected ? '#1D4ED8' : isPuja ? '#78350F' : '#475569';
     ctx.font = '600 9px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(item.name, 0, 0, w - 6);
+    ctx.fillText(item.name, 0, isPuja ? -d * 0.28 : 0, w - 6);
   }
 
+  ctx.restore();
+}
+
+function drawPersonItem2D(
+  ctx: CanvasRenderingContext2D,
+  item: FurnitureItem,
+  w: number,
+  d: number,
+  z: number,
+  selected: boolean
+): void {
+  // Subtle movement / personal-space clearance envelope (~130mm radial around body)
+  const padPx = 130 * z;
+  const envRx = w / 2 + padPx;
+  const envRy = d / 2 + padPx;
+
+  ctx.save();
+  ctx.fillStyle = selected
+    ? 'rgba(37, 99, 235, 0.14)'
+    : 'rgba(14, 165, 233, 0.11)';
+  ctx.strokeStyle = selected ? '#2563EB' : 'rgba(2, 132, 199, 0.55)';
+  ctx.lineWidth = selected ? 1.5 : 1;
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, Math.max(4, envRx), Math.max(4, envRy), 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const drawSingle2D = (cx: number, cy: number, pw: number, pd: number) => {
+    const bodyCol = selected ? '#DBEAFE' : '#E0F2FE';
+    const strokeCol = selected ? '#1D4ED8' : '#0369A1';
+    const headCol = selected ? '#2563EB' : '#0F172A';
+
+    if (item.catalogId === 'person-walking') {
+      // Stride shoe hints
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+      ctx.beginPath();
+      ctx.ellipse(cx - pw * 0.16, cy + pd * 0.32, pw * 0.12, pd * 0.14, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + pw * 0.16, cy - pd * 0.3, pw * 0.12, pd * 0.14, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (item.catalogId === 'person-seated') {
+      // Forward seated knees/legs silhouette toward +Y
+      ctx.fillStyle = selected ? 'rgba(147, 197, 253, 0.7)' : 'rgba(186, 230, 253, 0.8)';
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(cx - pw * 0.34, cy - pd * 0.05, pw * 0.68, pd * 0.5, 4);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    const torsoY = item.catalogId === 'person-seated' ? cy - pd * 0.16 : cy;
+    const shoulderRy =
+      item.catalogId === 'person-walking' || item.catalogId === 'person-seated'
+        ? pd * 0.25
+        : pd * 0.42;
+
+    // Shoulders ellipse
+    ctx.fillStyle = bodyCol;
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = selected ? 1.6 : 1.15;
+    ctx.beginPath();
+    ctx.ellipse(
+      cx,
+      torsoY,
+      Math.max(3, pw * 0.47),
+      Math.max(2.5, shoulderRy),
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+    ctx.stroke();
+
+    // Facing direction indicator (+Y)
+    const dirY = torsoY + shoulderRy;
+    ctx.fillStyle = strokeCol;
+    ctx.beginPath();
+    ctx.moveTo(cx, dirY + Math.max(2.5, Math.min(pw, pd) * 0.12));
+    ctx.lineTo(cx - Math.max(2, pw * 0.11), dirY - 1);
+    ctx.lineTo(cx + Math.max(2, pw * 0.11), dirY - 1);
+    ctx.closePath();
+    ctx.fill();
+
+    // Head circle
+    const headR = Math.max(2.5, Math.min(pw * 0.22, shoulderRy * 0.75));
+    ctx.fillStyle = headCol;
+    ctx.beginPath();
+    ctx.arc(cx, torsoY, headR, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  if (item.catalogId === 'person-couple') {
+    drawSingle2D(-w * 0.25, 0, w * 0.46, d);
+    drawSingle2D(w * 0.25, 0, w * 0.46, d);
+  } else {
+    drawSingle2D(0, 0, w, d);
+  }
+
+  if (selected && w > 18) {
+    ctx.fillStyle = '#1D4ED8';
+    ctx.font = '700 8.5px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(item.name, 0, -envRy - 3);
+  }
   ctx.restore();
 }
 

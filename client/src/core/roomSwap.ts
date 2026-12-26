@@ -61,6 +61,8 @@ const FLEXIBLE_FURNITURE_IDS = new Set([
   'sofa-3seat',
   'sofa-l',
   'study-desk',
+  'puja-temple',
+  'puja-temple-compact',
 ]);
 
 function clamp01(val: number): number {

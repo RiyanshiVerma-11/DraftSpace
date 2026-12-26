@@ -236,3 +236,67 @@ export function getWorkspaceScrollBounds(
     thumbOffsetRatioY,
   };
 }
+
+export const ORBIT_CAMERA_FOV_DEG = 48;
+export const DEFAULT_WALK_FOV_DEG = 80;
+
+/**
+ * Computes an aspect-aware vertical FOV for first-person Walk mode so the room
+ * never feels zoomed-in or tunnel-visioned, especially in narrower Split view panes.
+ */
+export function computeEffectiveWalkFovDeg(
+  baseWalkFovDeg: number,
+  aspect: number
+): number {
+  const safeBase = Math.max(55, Math.min(102, baseWalkFovDeg));
+  const safeAspect = Math.max(0.45, aspect || 1);
+  if (safeAspect >= 1.25) return safeBase;
+
+  const boost = Math.min(1.45, 1.25 / safeAspect);
+  const rad = 2 * Math.atan(Math.tan((safeBase * Math.PI) / 360) * boost);
+  return Math.max(safeBase, Math.min(106, (rad * 180) / Math.PI));
+}
+
+export function computeHorizontalFovDeg(
+  verticalFovDeg: number,
+  aspect: number
+): number {
+  const vRad = (verticalFovDeg * Math.PI) / 180;
+  const hRad = 2 * Math.atan(Math.tan(vRad / 2) * Math.max(0.3, aspect || 1));
+  return (hRad * 180) / Math.PI;
+}
+
+/**
+ * Picks the best open starting room & yaw direction for 3D Walk mode
+ * so the camera looks into the spacious center rather than a close wall.
+ */
+export function computeDefaultWalkPose(
+  rooms: Array<{
+    type: string;
+    areaSqMm: number;
+    center: Point2D;
+  }>,
+  plotCenterX: number,
+  plotCenterZ: number
+): { x: number; y: number; z: number; yaw: number; pitch: number } {
+  if (!rooms || rooms.length === 0) {
+    return { x: plotCenterX, y: 1.65, z: plotCenterZ, yaw: 0, pitch: -0.04 };
+  }
+
+  const preferred = rooms.filter(
+    (r) => r.type === 'living' || r.type === 'dining' || r.type === 'hallway'
+  );
+  const pool = preferred.length > 0 ? preferred : rooms;
+  const best = pool.reduce((a, b) => (b.areaSqMm > a.areaSqMm ? b : a), pool[0]);
+
+  const x = best.center.x * 0.001;
+  const z = best.center.y * 0.001;
+  const dx = plotCenterX - x;
+  const dz = plotCenterZ - z;
+
+  // Three.js camera forward vector at yaw is (-sin(yaw), 0, -cos(yaw))
+  const yaw =
+    Math.hypot(dx, dz) >= 0.45 ? Math.atan2(-dx, -dz) : 0;
+
+  return { x, y: 1.65, z, yaw, pitch: -0.04 };
+}
