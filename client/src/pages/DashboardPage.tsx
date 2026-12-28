@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  Camera,
   Compass,
   Copy,
   Edit3,
+  KeyRound,
   LogOut,
   Plus,
   Search,
@@ -11,12 +13,21 @@ import {
   Trash2,
   Upload,
   Wand2,
+  X,
 } from 'lucide-react';
-import { aiApi, projectsApi } from '../api/client.ts';
+import {
+  aiApi,
+  getSessionAiKeys,
+  projectsApi,
+  setSessionAiKeys,
+  type AiProviderMode,
+  type AiStatusResponse,
+} from '../api/client.ts';
 import { BrandMark } from '../components/layout/Navbar.tsx';
 import { ProjectThumb } from '../components/dashboard/ProjectThumb.tsx';
 import { PlotSetupWizard } from '../components/wizard/PlotSetupWizard.tsx';
 import { AiPromptBriefForm } from '../components/studio/AiPromptBriefForm.tsx';
+import { RoomPhotoAdvisorPanel } from '../components/studio/RoomPhotoAdvisorPanel.tsx';
 import {
   compileAiLayoutSpec,
   generateFloorPlanFromPrompt,
@@ -38,6 +49,14 @@ export const DashboardPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [wizardOpen, setWizardOpen] = useState(false);
   const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [photoAdvisorOpen, setPhotoAdvisorOpen] = useState(false);
+  const [photoProvider, setPhotoProvider] = useState<AiProviderMode>('auto');
+  const [aiStatus, setAiStatus] = useState<AiStatusResponse | null>(null);
+  const [keysOpen, setKeysOpen] = useState(false);
+  const [groqInput, setGroqInput] = useState(() => getSessionAiKeys().groqKey);
+  const [geminiInput, setGeminiInput] = useState(
+    () => getSessionAiKeys().geminiKey
+  );
   const [creating, setCreating] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
@@ -219,6 +238,20 @@ export const DashboardPage: React.FC = () => {
             >
               <Upload className="h-4 w-4" />
               <span>Import JSON</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPhotoAdvisorOpen(true);
+                void aiApi
+                  .status()
+                  .then(setAiStatus)
+                  .catch(() => {});
+              }}
+              className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100"
+            >
+              <Camera className="h-4 w-4" />
+              <span>Room Photo Advisor</span>
             </button>
             <button
               type="button"
@@ -506,6 +539,150 @@ export const DashboardPage: React.FC = () => {
                   } finally {
                     setCreating(false);
                   }
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {photoAdvisorOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+                  <Camera className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Room Photo Furniture &amp; Vastu Advisor
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Upload a room photo + dimensions &amp; compass direction to
+                    arrange your existing furniture cleanly.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPhotoAdvisorOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                aria-label="Close Room Photo Advisor"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="border-b border-slate-200 bg-slate-50/80 px-6 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-slate-600">Vision:</span>
+                  <div className="flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold">
+                    {(
+                      [
+                        ['auto', 'Auto (Groq First)'],
+                        ['groq', 'Groq Vision'],
+                        ['gemini', 'Gemini Vision'],
+                      ] as Array<[AiProviderMode, string]>
+                    ).map(([id, lbl]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setPhotoProvider(id)}
+                        className={`rounded px-2 py-0.5 transition ${
+                          photoProvider === id
+                            ? 'bg-indigo-600 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      aiStatus?.groqConfigured
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    Groq {aiStatus?.groqConfigured ? 'Ready' : 'Off'}
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      aiStatus?.geminiConfigured
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    Gemini {aiStatus?.geminiConfigured ? 'Ready' : 'Off'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setKeysOpen((v) => !v)}
+                  className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-indigo-600" />
+                  <span>{keysOpen ? 'Hide Keys' : 'API Keys'}</span>
+                </button>
+              </div>
+              {keysOpen && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setSessionAiKeys({
+                      groqKey: groqInput,
+                      geminiKey: geminiInput,
+                    });
+                    const next = await aiApi.status().catch(() => null);
+                    if (next) setAiStatus(next);
+                    setKeysOpen(false);
+                  }}
+                  className="mt-2.5 grid gap-2.5 border-t border-slate-200 pt-2.5 sm:grid-cols-3"
+                >
+                  <input
+                    type="password"
+                    value={groqInput}
+                    onChange={(e) => setGroqInput(e.target.value)}
+                    placeholder="Groq API Key (recommended free tier)"
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                  />
+                  <input
+                    type="password"
+                    value={geminiInput}
+                    onChange={(e) => setGeminiInput(e.target.value)}
+                    placeholder="Gemini API Key (optional fallback)"
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    Apply Session Keys
+                  </button>
+                </form>
+              )}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6">
+              <RoomPhotoAdvisorPanel
+                provider={photoProvider}
+                hasCloudKey={Boolean(
+                  aiStatus?.groqConfigured || aiStatus?.geminiConfigured
+                )}
+                onOpenAsNewProject={async (arrangedProj) => {
+                  const { project } = await projectsApi.create({
+                    name: `${arrangedProj.name} (Photo Layout)`,
+                    config: arrangedProj.config,
+                    walls: arrangedProj.walls,
+                    openings: arrangedProj.openings,
+                    rooms: arrangedProj.rooms,
+                    furniture: arrangedProj.furniture,
+                  });
+                  setPhotoAdvisorOpen(false);
+                  navigate(`/studio/${project.id}`);
                 }}
               />
             </div>

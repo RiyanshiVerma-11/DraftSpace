@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
+  Camera,
   CheckCircle2,
   Crosshair,
   Info,
@@ -13,6 +15,7 @@ import {
 import {
   aiApi,
   getSessionAiKeys,
+  projectsApi,
   setSessionAiKeys,
   type AiProviderMode,
   type AiStatusResponse,
@@ -29,9 +32,10 @@ import {
 import { useStudioStore } from '../../store/studioStore.ts';
 import type { RoomType } from '../../types/floorplan.ts';
 import { AiPromptBriefForm } from './AiPromptBriefForm.tsx';
+import { RoomPhotoAdvisorPanel } from './RoomPhotoAdvisorPanel.tsx';
 
 interface AiStudioModalProps {
-  initialTab?: 'prompt' | 'critic';
+  initialTab?: 'prompt' | 'critic' | 'photo';
   onClose: () => void;
   onFitAfterGenerate: () => void;
 }
@@ -41,6 +45,7 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
   onClose,
   onFitAfterGenerate,
 }) => {
+  const navigate = useNavigate();
   const {
     project,
     applyGeneratedFloorPlan,
@@ -51,7 +56,7 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
     setTool,
   } = useStudioStore();
 
-  const [tab, setTab] = useState<'prompt' | 'critic'>(initialTab);
+  const [tab, setTab] = useState<'prompt' | 'critic' | 'photo'>(initialTab);
   const [filterSev, setFilterSev] = useState<'all' | 'critical' | 'warning' | 'tip'>(
     'all'
   );
@@ -220,7 +225,11 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+      <div
+        className={`flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl ${
+          tab === 'photo' ? 'max-w-4xl' : 'max-w-3xl'
+        }`}
+      >
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
           <div className="flex items-center gap-3">
@@ -249,6 +258,18 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
                 }`}
               >
                 Prompt-to-Floor-Plan
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('photo')}
+                className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 font-semibold transition ${
+                  tab === 'photo'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600'
+                }`}
+              >
+                <Camera className="h-3.5 w-3.5 text-indigo-600" />
+                <span>Room Photo</span>
               </button>
               <button
                 type="button"
@@ -365,7 +386,43 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-6 text-xs">
-          {tab === 'prompt' ? (
+          {tab === 'photo' ? (
+            <RoomPhotoAdvisorPanel
+              provider={provider}
+              hasCloudKey={hasCloudKey}
+              defaultUnit={project.config.unit}
+              defaultPlotFacing={project.config.facing}
+              onApplyToStudio={(arrangedProj) => {
+                applyGeneratedFloorPlan({
+                  config: arrangedProj.config,
+                  walls: arrangedProj.walls,
+                  openings: arrangedProj.openings,
+                  furniture: arrangedProj.furniture,
+                  roomHints: arrangedProj.rooms.map((r) => ({
+                    x: r.center.x,
+                    y: r.center.y,
+                    name: r.name,
+                    type: r.type,
+                  })),
+                });
+                setTool('select');
+                onClose();
+                setTimeout(onFitAfterGenerate, 40);
+              }}
+              onOpenAsNewProject={async (arrangedProj) => {
+                const { project: created } = await projectsApi.create({
+                  name: `${arrangedProj.name} (Photo Layout)`,
+                  config: arrangedProj.config,
+                  walls: arrangedProj.walls,
+                  openings: arrangedProj.openings,
+                  rooms: arrangedProj.rooms,
+                  furniture: arrangedProj.furniture,
+                });
+                onClose();
+                navigate(`/studio/${created.id}`);
+              }}
+            />
+          ) : tab === 'prompt' ? (
             <div className="space-y-3">
               {genStatusMsg && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">

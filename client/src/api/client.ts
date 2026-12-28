@@ -49,6 +49,12 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
+const API_BASE = `${
+  ((import.meta as { env?: Record<string, string> }).env?.VITE_API_URL ?? '')
+    .trim()
+    .replace(/\/+$/, '')
+}/api`;
+
 async function request<T>(
   path: string,
   options: RequestInit = {}
@@ -62,7 +68,7 @@ async function request<T>(
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers,
   });
@@ -312,7 +318,68 @@ export const aiApi = {
       body: JSON.stringify(payload),
     });
   },
+  analyzeRoomPhoto(payload: {
+    imageDataUrl: string;
+    secondaryImageDataUrl?: string;
+    roomType?: string;
+    dimensionsLabel?: string;
+    plotFacing?: 'north' | 'south' | 'east' | 'west';
+    aheadWallCompass?: 'north' | 'south' | 'east' | 'west';
+    houseZone?: string;
+    behindCameraDoor?: boolean;
+    suggestNewItems?: boolean;
+    goalNotes?: string;
+    provider?: 'auto' | 'gemini' | 'groq';
+  }) {
+    return request<AnalyzeRoomPhotoResponse>('/ai/analyze-room-photo', {
+      method: 'POST',
+      headers: getAiHeaders(),
+      body: JSON.stringify(payload),
+    });
+  },
 };
+
+export type PhotoWallPosition =
+  | 'ahead'
+  | 'left'
+  | 'right'
+  | 'center'
+  | 'foreground';
+
+export interface DetectedPhotoFurniture {
+  label: string;
+  catalogId: string;
+  photoWall: PhotoWallPosition;
+  currentOrientationNote: string;
+  approxSizeNote: string;
+}
+
+export interface DetectedPhotoOpening {
+  kind: 'door' | 'window';
+  photoWall: PhotoWallPosition;
+  note: string;
+}
+
+export interface OptionalSuggestedItem {
+  label: string;
+  catalogId: string;
+  reason: string;
+  targetWallNote: string;
+}
+
+export interface AnalyzeRoomPhotoResponse {
+  detectedRoomType: string;
+  summary: string;
+  existingFurniture: DetectedPhotoFurniture[];
+  openings: DetectedPhotoOpening[];
+  lightingIssues: string[];
+  clutterNotes: string[];
+  aestheticTips: string[];
+  optionalNewItems: OptionalSuggestedItem[];
+  upayTips: string[];
+  usedProvider: 'gemini' | 'groq';
+  model: string;
+}
 
 export interface AiVastuConsultResponse {
   summary: string;
