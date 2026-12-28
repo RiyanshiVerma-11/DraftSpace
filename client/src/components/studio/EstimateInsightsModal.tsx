@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Calculator,
+  CheckCircle2,
   Compass,
+  CopyPlus,
   Download,
   Sun,
   Wind,
@@ -15,9 +17,11 @@ import {
   DEFAULT_BOQ_RATES_USD,
 } from '../../core/estimator.ts';
 import { analyzeProjectInsights } from '../../core/insights.ts';
+import { applyDeterministicVastuFixesOnCopy } from '../../core/vastuAutoFix.ts';
 import { areaFromSqMm, formatArea, formatLength } from '../../core/units.ts';
 import { useStudioStore } from '../../store/studioStore.ts';
 import type { BoqRates, FloorPlanProject } from '../../types/floorplan.ts';
+import { VastuCompareModal } from './VastuCompareModal.tsx';
 
 interface EstimateInsightsModalProps {
   project: FloorPlanProject;
@@ -26,18 +30,27 @@ interface EstimateInsightsModalProps {
 }
 
 export const EstimateInsightsModal: React.FC<EstimateInsightsModalProps> = ({
-  project,
+  project: projectProp,
   initialTab = 'boq',
   onClose,
 }) => {
   const [tab, setTab] = useState<'boq' | 'insights'>(initialTab);
   const [editRatesOpen, setEditRatesOpen] = useState(false);
-  const { updateConfig } = useStudioStore();
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [appliedBanner, setAppliedBanner] = useState<string | null>(null);
+  const storeProject = useStudioStore((s) => s.project);
+  const updateConfig = useStudioStore((s) => s.updateConfig);
+  const applyVastuFixes = useStudioStore((s) => s.applyVastuFixes);
+  const project = storeProject ?? projectProp;
   const unit = project.config.unit;
 
   const boq = computeProjectBoq(project);
   const costBreakdown = computeBoqCostBreakdown(project);
   const insights = analyzeProjectInsights(project);
+  const houseVastuFixes = useMemo(
+    () => applyDeterministicVastuFixesOnCopy(project),
+    [project]
+  );
   const sym = costBreakdown.currency === 'INR' ? '₹' : '$';
   const fmtMoney = (n: number) =>
     `${sym}${Math.round(n).toLocaleString(
@@ -455,6 +468,62 @@ export const EstimateInsightsModal: React.FC<EstimateInsightsModalProps> = ({
                   ))}
                 </ul>
               </div>
+
+              {appliedBanner && (
+                <div className="rounded-xl border border-emerald-400 bg-emerald-100 px-4 py-2.5 text-xs font-semibold text-emerald-950">
+                  {appliedBanner}
+                </div>
+              )}
+
+              {houseVastuFixes.changes.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 p-4">
+                  <div>
+                    <div className="text-xs font-bold text-emerald-950">
+                      {houseVastuFixes.changes.length} Automatic Vastu Improvement(s) Available
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-emerald-900">
+                      {houseVastuFixes.changes.map((c) => c.itemName).join(' · ')} (Score {houseVastuFixes.beforeScore} → {houseVastuFixes.afterScore}/100)
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCompareOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500 bg-white px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                    >
+                      <CopyPlus className="h-3.5 w-3.5" />
+                      Compare
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = applyVastuFixes();
+                        if (res && res.changes.length > 0) {
+                          setAppliedBanner(
+                            `✓ Applied ${res.changes.length} Vastu fix(es) directly to your floor plan (Score: ${res.afterScore}/100). Press Ctrl+Z to undo.`
+                          );
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 cursor-pointer"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Apply Vastu Fixes
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {compareOpen && (
+                <VastuCompareModal
+                  originalProject={project}
+                  onApplied={(cnt, sc) =>
+                    setAppliedBanner(
+                      `✓ Applied ${cnt} Vastu fix(es) directly to your floor plan (Score: ${sc}/100). Press Ctrl+Z to undo.`
+                    )
+                  }
+                  onClose={() => setCompareOpen(false)}
+                />
+              )}
 
               {insights.rooms.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-slate-500">

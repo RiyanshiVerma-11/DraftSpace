@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { applyDeterministicVastuFixesOnCopy } from '../vastuAutoFix';
-import { getFurnitureSemanticDirection } from '../vastuRules';
+import { getCompassZoneForPoint, getFurnitureSemanticDirection } from '../vastuRules';
+import { generateBoundaryWalls } from '../plotGenerator';
+import { detectRooms } from '../roomDetector';
+import { getDefaultConfigForUnit } from '../units';
+import { addWallWithMerge } from '../wallOps';
+import { useStudioStore } from '../../store/studioStore';
 import type { FloorPlanProject } from '../../types/floorplan';
 
 function makeProject(): FloorPlanProject {
@@ -146,5 +151,122 @@ describe('applyDeterministicVastuFixesOnCopy', () => {
       res.fixedProject
     );
     expect(['North', 'South']).toContain(wcDir.dir);
+  });
+
+  it('swaps mis-zoned rooms in whole-house Vastu fix and applies directly in studioStore with Undo', () => {
+    const cfg = getDefaultConfigForUnit('m');
+    cfg.breadthMm = 8000;
+    cfg.lengthMm = 8000;
+    cfg.facing = 'north';
+    cfg.orientationMode = 'north-up';
+
+    let walls = generateBoundaryWalls(cfg);
+    walls = addWallWithMerge(walls, {
+      id: 'w-v',
+      start: { x: 4000, y: 0 },
+      end: { x: 4000, y: 8000 },
+      thicknessMm: 150,
+      heightMm: 3000,
+      role: 'interior',
+      alignment: 'center',
+    });
+    walls = addWallWithMerge(walls, {
+      id: 'w-h',
+      start: { x: 0, y: 4000 },
+      end: { x: 8000, y: 4000 },
+      thicknessMm: 150,
+      heightMm: 3000,
+      role: 'interior',
+      alignment: 'center',
+    });
+
+    const rooms = detectRooms(walls, []);
+    const nw = rooms.find((r) => r.center.x < 4000 && r.center.y < 4000)!;
+    const ne = rooms.find((r) => r.center.x > 4000 && r.center.y < 4000)!;
+    const sw = rooms.find((r) => r.center.x < 4000 && r.center.y > 4000)!;
+    const se = rooms.find((r) => r.center.x > 4000 && r.center.y > 4000)!;
+
+    // Deliberately put Kitchen in NE (bad), Living in SW (bad), Bedroom in SE, Study in NW
+    ne.name = 'Kitchen';
+    ne.type = 'kitchen';
+    sw.name = 'Living Room';
+    sw.type = 'living';
+    se.name = 'Master Bedroom';
+    se.type = 'bedroom';
+    nw.name = 'Study Room';
+    nw.type = 'study';
+
+    const proj: FloorPlanProject = {
+      id: 'vastu-direct-apply-test',
+      name: 'Direct Vastu Plan',
+      config: cfg,
+      walls,
+      openings: [],
+      rooms,
+      furniture: [
+        {
+          id: 'cab-ne',
+          catalogId: 'kitchen-cabinet-l',
+          name: 'L-Shaped Kitchen Cabinet',
+          category: 'dining-kitchen',
+          x: ne.center.x,
+          y: ne.center.y,
+          widthMm: 2200,
+          depthMm: 1800,
+          heightMm: 860,
+          rotationDeg: 0, // hob faces West (bad)
+          cabinetShowHob: true,
+        },
+        {
+          id: 'bed-se',
+          catalogId: 'bed-queen',
+          name: 'Queen Bed',
+          category: 'bedroom',
+          x: se.center.x,
+          y: se.center.y,
+          widthMm: 1600,
+          depthMm: 2000,
+          heightMm: 550,
+          rotationDeg: 0, // headboard North (bad)
+        },
+      ],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const store = useStudioStore.getState();
+    store.loadProject(proj);
+
+    const applied = store.applyVastuFixes();
+    expect(applied).not.toBeNull();
+    expect(applied!.changes.some((c) => c.kind === 'room-swap')).toBe(true);
+    expect(applied!.afterScore).toBeGreaterThan(applied!.beforeScore);
+
+    const updated = useStudioStore.getState().project!;
+    expect(useStudioStore.getState().saveStatus).toBe('dirty');
+
+    // Kitchen should move to SE (Agni) and Living should move toward front (NE/N)
+    const kitchenAfter = updated.rooms.find((r) => r.type === 'kitchen')!;
+    expect(getCompassZoneForPoint(kitchenAfter.center, updated)).toBe('South-East');
+
+    const livingAfter = updated.rooms.find((r) => r.type === 'living')!;
+    expect(['North-East', 'North-West', 'North']).toContain(
+      getCompassZoneForPoint(livingAfter.center, updated)
+    );
+
+    // Kitchen cabinet hob rotated to face East and moved inside SE kitchen
+    const cabAfter = updated.furniture.find((f) => f.id === 'cab-ne')!;
+    expect(cabAfter.x).toBeGreaterThan(4000);
+    expect(cabAfter.y).toBeGreaterThan(4000);
+    expect(getFurnitureSemanticDirection(cabAfter, updated).dir).toBe('East');
+
+    // Active floor snapshot synced too
+    expect(updated.floors?.[0].rooms).toEqual(updated.rooms);
+
+    // Undo restores exact original floor plan
+    store.undo();
+    const reverted = useStudioStore.getState().project!;
+    const kitchenOrig = reverted.rooms.find((r) => r.type === 'kitchen')!;
+    expect(getCompassZoneForPoint(kitchenOrig.center, reverted)).toBe('North-East');
   });
 });

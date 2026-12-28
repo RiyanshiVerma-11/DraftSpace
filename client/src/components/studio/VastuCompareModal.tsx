@@ -18,6 +18,7 @@ import {
   applyDeterministicVastuFixesOnCopy,
   type VastuFixChange,
 } from '../../core/vastuAutoFix';
+import { useStudioStore } from '../../store/studioStore';
 import type { FloorPlanProject } from '../../types/floorplan';
 
 function drawHighlightRings(
@@ -25,11 +26,45 @@ function drawHighlightRings(
   project: FloorPlanProject,
   cam: { zoomPxPerMm: number; panX: number; panY: number },
   changedIds: Set<string>,
+  changedRoomIds: Set<string>,
   strokeColor: string,
   fillColor: string,
   badgeText: string
 ) {
   const z = cam.zoomPxPerMm;
+  for (const room of project.rooms) {
+    if (!changedRoomIds.has(room.id) || room.polygon.length < 3) continue;
+    ctx.save();
+    ctx.fillStyle = fillColor;
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([8, 5]);
+    ctx.beginPath();
+    room.polygon.forEach((pt, idx) => {
+      const sp = worldToScreen(pt, cam);
+      if (idx === 0) ctx.moveTo(sp.x, sp.y);
+      else ctx.lineTo(sp.x, sp.y);
+    });
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const c = worldToScreen(room.center, cam);
+    ctx.font = 'bold 11px system-ui, sans-serif';
+    const tag = `${badgeText === 'FIXED' ? 'MOVED' : 'BEFORE'}: ${room.name}`;
+    const tw = ctx.measureText(tag).width;
+    ctx.fillStyle = strokeColor;
+    ctx.beginPath();
+    ctx.roundRect(c.x - tw / 2 - 8, c.y + 20, tw + 16, 20, 10);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tag, c.x, c.y + 30);
+    ctx.restore();
+  }
+
   for (const item of project.furniture) {
     if (!changedIds.has(item.id)) continue;
     const scr = worldToScreen({ x: item.x, y: item.y }, cam);
@@ -71,8 +106,9 @@ function drawHighlightRings(
 const PlanCanvasPane: React.FC<{
   project: FloorPlanProject;
   changedIds: Set<string>;
+  changedRoomIds: Set<string>;
   variant: 'original' | 'fixed';
-}> = ({ project, changedIds, variant }) => {
+}> = ({ project, changedIds, changedRoomIds, variant }) => {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState({ w: 500, h: 420 });
@@ -126,12 +162,13 @@ const PlanCanvasPane: React.FC<{
       backgroundHex: variant === 'fixed' ? '#F0FDF4' : '#F8FAFC',
     });
 
-    if (changedIds.size > 0) {
+    if (changedIds.size > 0 || changedRoomIds.size > 0) {
       drawHighlightRings(
         ctx,
         project,
         cam,
         changedIds,
+        changedRoomIds,
         variant === 'fixed' ? '#047857' : '#B45309',
         variant === 'fixed'
           ? 'rgba(16, 185, 129, 0.22)'
@@ -139,7 +176,7 @@ const PlanCanvasPane: React.FC<{
         variant === 'fixed' ? 'FIXED' : 'BEFORE'
       );
     }
-  }, [project, size, changedIds, variant]);
+  }, [project, size, changedIds, changedRoomIds, variant]);
 
   return (
     <div ref={wrapRef} className="relative h-full w-full overflow-hidden">
@@ -152,12 +189,19 @@ export const VastuCompareModal: React.FC<{
   originalProject: FloorPlanProject;
   targetRoomId?: string;
   targetRoomName?: string;
+  onApplied?: (appliedCount: number, afterScore: number) => void;
   onClose: () => void;
-}> = ({ originalProject, targetRoomId, targetRoomName, onClose }) => {
+}> = ({ originalProject, targetRoomId, targetRoomName, onApplied, onClose }) => {
   const navigate = useNavigate();
-  const [scope, setScope] = useState<'room' | 'house'>(
-    targetRoomId ? 'room' : 'house'
-  );
+  const applyVastuFixes = useStudioStore((s) => s.applyVastuFixes);
+  const [scope, setScope] = useState<'room' | 'house'>(() => {
+    if (!targetRoomId) return 'house';
+    const roomCheck = applyDeterministicVastuFixesOnCopy(
+      originalProject,
+      targetRoomId
+    );
+    return roomCheck.changes.length > 0 ? 'room' : 'house';
+  });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -171,9 +215,32 @@ export const VastuCompareModal: React.FC<{
   );
 
   const changedIds = useMemo(
-    () => new Set(result.changes.map((c: VastuFixChange) => c.itemId)),
+    () =>
+      new Set(
+        result.changes
+          .filter((c: VastuFixChange) => c.kind !== 'room-swap')
+          .map((c: VastuFixChange) => c.itemId)
+      ),
     [result.changes]
   );
+
+  const changedRoomIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const c of result.changes) {
+      if (c.roomIds) {
+        for (const rid of c.roomIds) ids.add(rid);
+      }
+    }
+    return ids;
+  }, [result.changes]);
+
+  function handleApplyToCurrentPlan() {
+    const res = applyVastuFixes(scope === 'room' ? targetRoomId : undefined);
+    if (res && res.changes.length > 0) {
+      onApplied?.(res.changes.length, res.afterScore);
+      onClose();
+    }
+  }
 
   async function handleSaveAndOpen() {
     setSaving(true);
@@ -282,6 +349,7 @@ export const VastuCompareModal: React.FC<{
               <PlanCanvasPane
                 project={originalProject}
                 changedIds={changedIds}
+                changedRoomIds={changedRoomIds}
                 variant="original"
               />
             </div>
@@ -291,7 +359,7 @@ export const VastuCompareModal: React.FC<{
           <div className="flex min-h-0 flex-col">
             <div className="flex items-center justify-between border-b border-emerald-200 bg-emerald-50 px-4 py-2">
               <span className="text-xs font-bold text-emerald-950">
-                RIGHT · AI / Vastu Copy (Safe Copy)
+                RIGHT · Vastu Fixed Preview
               </span>
               <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400 bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-950">
                 <CheckCircle2 className="h-3.5 w-3.5" />
@@ -302,6 +370,7 @@ export const VastuCompareModal: React.FC<{
               <PlanCanvasPane
                 project={result.fixedProject}
                 changedIds={changedIds}
+                changedRoomIds={changedRoomIds}
                 variant="fixed"
               />
             </div>
@@ -348,14 +417,23 @@ export const VastuCompareModal: React.FC<{
               type="button"
               onClick={handleSaveAndOpen}
               disabled={saving || result.changes.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-700 bg-white px-4 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 cursor-pointer"
             >
               {saving ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <ExternalLink className="h-4 w-4" />
               )}
-              Save &amp; Open Vastu Copy
+              Save as New Copy
+            </button>
+            <button
+              type="button"
+              onClick={handleApplyToCurrentPlan}
+              disabled={saving || result.changes.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              Apply to Current Plan
             </button>
           </div>
         </div>

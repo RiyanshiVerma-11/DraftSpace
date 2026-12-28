@@ -24,6 +24,7 @@ import {
   type VastuLanguage,
   type VastuStatus,
 } from '../../core/vastuRules';
+import { useStudioStore } from '../../store/studioStore';
 import type { FloorPlanProject, RoomZone } from '../../types/floorplan';
 
 const vastuAiCache = new Map<string, AiVastuConsultResponse>();
@@ -114,6 +115,11 @@ export const VastuInfoPanel: React.FC<{
   const [showSaved, setShowSaved] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [appliedInfo, setAppliedInfo] = useState<{
+    count: number;
+    score: number;
+  } | null>(null);
+  const applyVastuFixes = useStudioStore((s) => s.applyVastuFixes);
 
   // Reset per-room AI state when switching rooms or projects so stale data never leaks
   useEffect(() => {
@@ -122,6 +128,7 @@ export const VastuInfoPanel: React.FC<{
     setJustSaved(false);
     setCompareOpen(false);
     setShowSaved(false);
+    setAppliedInfo(null);
   }, [room.id, project.id]);
 
   useEffect(() => {
@@ -386,7 +393,15 @@ export const VastuInfoPanel: React.FC<{
         ))}
       </div>
 
-      {/* Safe-Copy Side-by-Side Split Compare Button */}
+      {/* Direct Apply & Split Compare Actions */}
+      {appliedInfo && (
+        <div className="mt-3 rounded-xl border border-emerald-400 bg-emerald-100 px-3 py-2 text-xs font-semibold text-emerald-950">
+          {lang === 'en'
+            ? `✓ Applied ${appliedInfo.count} Vastu fix(es) to your floor plan (Score: ${appliedInfo.score}/100). Press Ctrl+Z to undo.`
+            : `✓ Floor plan par ${appliedInfo.count} Vastu fix apply ho gaye (Score: ${appliedInfo.score}/100). Undo ke liye Ctrl+Z dabayein.`}
+        </div>
+      )}
+
       {houseFixPreview.changes.length > 0 && (
         <div className="mt-3 rounded-xl border border-emerald-300 bg-emerald-50 p-2.5">
           <div className="text-[11px] font-bold text-emerald-950">
@@ -396,23 +411,70 @@ export const VastuInfoPanel: React.FC<{
                 : `Is room mein ${fixPreview.changes.length} fix (poore ghar mein ${houseFixPreview.changes.length})`
               : lang === 'en'
                 ? `${houseFixPreview.changes.length} fix(es) available across the house`
-                : `Poore ghar mein ${houseFixPreview.changes.length} safe fix available`}
+                : `Poore ghar mein ${houseFixPreview.changes.length} Vastu fix available`}
           </div>
           <p className="mt-0.5 text-[11px] text-emerald-900">
             {lang === 'en'
-              ? `Opens side-by-side split view: your Original on the left, Vastu Copy on the right with changed items highlighted.`
-              : `Side-by-side split view khulega: left mein aapka Original, right mein Vastu Copy highlight ke saath.`}
+              ? `Apply directly to this floor plan (with Undo) or preview side-by-side first.`
+              : `Seedha isi floor plan par apply karein (Ctrl+Z Undo ke saath) ya side-by-side compare dekhein.`}
           </p>
-          <button
-            type="button"
-            onClick={() => setCompareOpen(true)}
-            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 cursor-pointer"
-          >
-            <CopyPlus className="h-3.5 w-3.5" />
-            {lang === 'en'
-              ? 'Compare & Apply on Split Copy'
-              : 'Split View mein Compare & Apply'}
-          </button>
+          <div className="mt-2 flex flex-col gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const targetScope =
+                  fixPreview.changes.length > 0 ? room.id : undefined;
+                const res = applyVastuFixes(targetScope);
+                if (res && res.changes.length > 0) {
+                  setAppliedInfo({
+                    count: res.changes.length,
+                    score: res.afterScore,
+                  });
+                }
+              }}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 cursor-pointer"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {fixPreview.changes.length > 0
+                ? lang === 'en'
+                  ? `Apply Directly to ${room.name}`
+                  : `Seedha ${room.name} par Apply Karein`
+                : lang === 'en'
+                  ? `Apply Whole House Fixes (${houseFixPreview.changes.length})`
+                  : `Poore Ghar par Apply Karein (${houseFixPreview.changes.length})`}
+            </button>
+            {fixPreview.changes.length > 0 &&
+              houseFixPreview.changes.length > fixPreview.changes.length && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = applyVastuFixes();
+                    if (res && res.changes.length > 0) {
+                      setAppliedInfo({
+                        count: res.changes.length,
+                        score: res.afterScore,
+                      });
+                    }
+                  }}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-600 bg-white px-3 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {lang === 'en'
+                    ? `Apply All House Fixes (${houseFixPreview.changes.length})`
+                    : `Poore Ghar ke Sabhi Fixes Apply (${houseFixPreview.changes.length})`}
+                </button>
+              )}
+            <button
+              type="button"
+              onClick={() => setCompareOpen(true)}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-400 bg-white px-3 py-1.5 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100 cursor-pointer"
+            >
+              <CopyPlus className="h-3.5 w-3.5" />
+              {lang === 'en'
+                ? 'Compare Side-by-Side (Original vs Fixed)'
+                : 'Side-by-Side Compare Dekhein'}
+            </button>
+          </div>
         </div>
       )}
 
@@ -421,6 +483,7 @@ export const VastuInfoPanel: React.FC<{
           originalProject={project}
           targetRoomId={fixPreview.changes.length > 0 ? room.id : undefined}
           targetRoomName={room.name}
+          onApplied={(count, score) => setAppliedInfo({ count, score })}
           onClose={() => setCompareOpen(false)}
         />
       )}

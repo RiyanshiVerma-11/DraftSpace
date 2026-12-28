@@ -18,7 +18,9 @@ import {
   buildRoomVastuReport,
   type VastuLanguage,
 } from '../../core/vastuRules';
+import { applyDeterministicVastuFixesOnCopy } from '../../core/vastuAutoFix';
 import { useStudioStore } from '../../store/studioStore';
+import { VastuCompareModal } from './VastuCompareModal';
 
 interface ChatMessage {
   id: string;
@@ -66,13 +68,20 @@ function loadChat(projectId: string): ChatMessage[] {
 }
 
 export const VastuChatbotWidget: React.FC = () => {
-  const { project, selectRoom } = useStudioStore();
+  const { project, selectRoom, applyVastuFixes } = useStudioStore();
   const [open, setOpen] = useState(false);
   const [lang, setLang] = useState<VastuLanguage>('hinglish');
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [appliedBanner, setAppliedBanner] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+
+  const houseFixPreview = useMemo(
+    () => (project ? applyDeterministicVastuFixesOnCopy(project) : null),
+    [project]
+  );
 
   useEffect(() => {
     if (!project) return;
@@ -450,6 +459,57 @@ export const VastuChatbotWidget: React.FC = () => {
           </div>
 
           {/* Compact Input */}
+          {appliedBanner && (
+            <div className="border-t border-emerald-300 bg-emerald-100 px-2.5 py-1.5 text-[10.5px] font-semibold text-emerald-950">
+              {appliedBanner}
+            </div>
+          )}
+          {houseFixPreview && houseFixPreview.changes.length > 0 && (
+            <div className="flex items-center justify-between gap-1.5 border-t border-emerald-200 bg-emerald-50 px-2.5 py-1.5">
+              <span className="text-[10px] font-bold text-emerald-950 truncate">
+                {houseFixPreview.changes.length}{' '}
+                {lang === 'hinglish' ? 'Vastu fix ready' : 'Vastu fix(es) ready'}
+              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setCompareOpen(true)}
+                  className="rounded border border-emerald-500 bg-white px-2 py-0.5 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                >
+                  Compare
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = applyVastuFixes();
+                    if (res && res.changes.length > 0) {
+                      setAppliedBanner(
+                        lang === 'hinglish'
+                          ? `✓ ${res.changes.length} fix plan par apply ho gaye (Score ${res.afterScore}/100 · Ctrl+Z Undo)`
+                          : `✓ Applied ${res.changes.length} fix(es) to plan (Score ${res.afterScore}/100 · Ctrl+Z Undo)`
+                      );
+                    }
+                  }}
+                  className="rounded bg-emerald-700 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-800 cursor-pointer"
+                >
+                  {lang === 'hinglish' ? 'Apply to Plan' : 'Apply to Plan'}
+                </button>
+              </div>
+            </div>
+          )}
+          {compareOpen && (
+            <VastuCompareModal
+              originalProject={project}
+              onApplied={(cnt, sc) =>
+                setAppliedBanner(
+                  lang === 'hinglish'
+                    ? `✓ ${cnt} fix plan par apply ho gaye (Score ${sc}/100 · Ctrl+Z Undo)`
+                    : `✓ Applied ${cnt} fix(es) to plan (Score ${sc}/100 · Ctrl+Z Undo)`
+                )
+              }
+              onClose={() => setCompareOpen(false)}
+            />
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();

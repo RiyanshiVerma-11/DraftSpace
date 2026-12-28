@@ -54,6 +54,10 @@ import {
   computeJoinedPoseWithPartner,
   splitCompoundStairToFlights,
 } from '../core/stairs.ts';
+import {
+  applyDeterministicVastuFixesOnCopy,
+  type VastuAutoFixResult,
+} from '../core/vastuAutoFix.ts';
 
 export type StudioTool =
   | 'select'
@@ -241,6 +245,7 @@ interface StudioState {
     roomId: string,
     mode: RoomContentTransformMode
   ) => boolean;
+  applyVastuFixes: (targetRoomId?: string) => VastuAutoFixResult | null;
   applyFinishTier: (tierId: FinishTierId) => void;
 
   showVastuGrid: boolean;
@@ -1565,6 +1570,25 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       saveStatus: 'dirty',
     });
     return true;
+  },
+
+  applyVastuFixes: (targetRoomId) => {
+    const s = get();
+    if (!s.project) return null;
+    const res = applyDeterministicVastuFixesOnCopy(s.project, targetRoomId);
+    if (res.changes.length === 0) return res;
+    const hist = pushPast(s);
+    set({
+      ...hist,
+      project: applyFloorPatch(s.project, {
+        rooms: res.fixedProject.rooms,
+        furniture: res.fixedProject.furniture,
+        mepItems: res.fixedProject.mepItems ?? [],
+        mepRuns: res.fixedProject.mepRuns ?? [],
+      }),
+      saveStatus: 'dirty',
+    });
+    return res;
   },
 
   toggleVastuGrid: () => set((s) => ({ showVastuGrid: !s.showVastuGrid })),
