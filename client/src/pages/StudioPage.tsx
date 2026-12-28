@@ -48,7 +48,8 @@ export const StudioPage: React.FC = () => {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [boqTab, setBoqTab] = useState<'boq' | 'insights' | null>(null);
-  const [aiTab, setAiTab] = useState<'prompt' | 'critic' | null>(null);
+  const [aiTab, setAiTab] = useState<'prompt' | 'critic' | 'photo' | null>(null);
+  const [aiTargetRoomId, setAiTargetRoomId] = useState<string | null>(null);
   const [mepSubMode, setMepSubMode] = useState<'fixture' | 'run'>('fixture');
   const [shareOpen, setShareOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -238,7 +239,14 @@ export const StudioPage: React.FC = () => {
         }}
         onOpenPlotWizard={() => setWizardOpen(true)}
         onOpenBoq={() => setBoqTab('boq')}
-        onOpenAiStudio={() => setAiTab('prompt')}
+        onOpenAiStudio={() => {
+          setAiTargetRoomId(null);
+          setAiTab('prompt');
+        }}
+        onOpenRoomPhoto={() => {
+          setAiTargetRoomId(null);
+          setAiTab('photo');
+        }}
         onOpenShare={() => setShareOpen(true)}
         onOpenExport={() => setExportOpen(true)}
         onSaveNow={() => void performSave()}
@@ -316,6 +324,10 @@ export const StudioPage: React.FC = () => {
         <InspectorPanel
           onOpenPlotWizard={() => setWizardOpen(true)}
           onOpenBoq={(t = 'boq') => setBoqTab(t)}
+          onOpenRoomPhotoForRoom={(roomId) => {
+            setAiTargetRoomId(roomId);
+            setAiTab('photo');
+          }}
           className="hidden lg:block w-72 shrink-0 overflow-y-auto border-l border-slate-200 bg-white p-4 text-xs"
         />
 
@@ -344,6 +356,11 @@ export const StudioPage: React.FC = () => {
               onOpenBoq={(t = 'boq') => {
                 setMobileInspectorOpen(false);
                 setBoqTab(t);
+              }}
+              onOpenRoomPhotoForRoom={(roomId) => {
+                setMobileInspectorOpen(false);
+                setAiTargetRoomId(roomId);
+                setAiTab('photo');
               }}
               onCloseMobile={() => setMobileInspectorOpen(false)}
               className="h-full w-[310px] max-w-[90vw] overflow-y-auto border-l border-slate-200 bg-white p-4 text-xs shadow-2xl"
@@ -381,7 +398,11 @@ export const StudioPage: React.FC = () => {
       {aiTab && (
         <AiStudioModal
           initialTab={aiTab}
-          onClose={() => setAiTab(null)}
+          targetRoomId={aiTargetRoomId}
+          onClose={() => {
+            setAiTab(null);
+            setAiTargetRoomId(null);
+          }}
           onFitAfterGenerate={() => {
             const el = viewportWrapperRef.current;
             if (el) fitToViewport(el.clientWidth, el.clientHeight);

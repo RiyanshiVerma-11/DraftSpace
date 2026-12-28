@@ -251,7 +251,7 @@ export const DashboardPage: React.FC = () => {
               className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100"
             >
               <Camera className="h-4 w-4" />
-              <span>Room Photo Advisor</span>
+              <span>Upload Room Photo</span>
             </button>
             <button
               type="button"

@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Camera, Download, Loader2, Sparkles, X } from 'lucide-react';
+import { Camera, Download, Loader2, Sparkles, Upload, X } from 'lucide-react';
 import { aiApi } from '../../api/client';
 import { useStudioStore } from '../../store/studioStore';
+import { compressPhotoToDataUrl } from './RoomPhotoAdvisorPanel';
 
 const STYLE_PRESETS = [
   'Indian Modern',
@@ -48,6 +49,20 @@ export const AiRenderDock: React.FC<{
   const [splitPct, setSplitPct] = useState<number>(50);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleImageFile = async (file: File) => {
+    setError(null);
+    setAfterImg(null);
+    try {
+      const compressed = await compressPhotoToDataUrl(file);
+      setBeforeImg(compressed.dataUrl);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Could not load uploaded image.'
+      );
+    }
+  };
 
   React.useEffect(() => {
     if (isControlled && controlledOpen) {
@@ -144,7 +159,17 @@ export const AiRenderDock: React.FC<{
               </div>
 
               {/* Preview / Before-After Slider */}
-              <div className="relative h-[420px] w-full bg-slate-950 flex items-center justify-center overflow-hidden">
+              <div
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const f = Array.from(e.dataTransfer.files).find((x) =>
+                    x.type.startsWith('image/')
+                  );
+                  if (f) void handleImageFile(f);
+                }}
+                className="relative h-[420px] w-full bg-slate-950 flex items-center justify-center overflow-hidden"
+              >
                 {!beforeImg ? (
                   <p className="text-xs font-medium text-slate-300">
                     Switch to 3D or Split view, then click Recapture Snapshot.
@@ -227,13 +252,34 @@ export const AiRenderDock: React.FC<{
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setBeforeImg(captureVisible3DCanvas())}
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 cursor-pointer"
-                  >
-                    Recapture View
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBeforeImg(captureVisible3DCanvas())}
+                      className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 cursor-pointer"
+                    >
+                      Recapture View
+                    </button>
+                    <input
+                      ref={uploadInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (f) void handleImageFile(f);
+                      }}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => uploadInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 cursor-pointer"
+                    >
+                      <Upload className="h-3.5 w-3.5 text-amber-600" />
+                      Upload Room Image
+                    </button>
+                  </div>
                   <div className="flex items-center gap-2">
                     {afterImg && (
                       <a

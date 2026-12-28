@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   oppositeDirection,
+  remapArrangedFurnitureToRoom,
   solveRoomArrangement,
   type RoomArrangementInput,
 } from '../roomPhotoArranger.ts';
+import { generateBoundaryWalls } from '../plotGenerator.ts';
+import { detectRooms } from '../roomDetector.ts';
 import { evaluateFurnitureVastu } from '../vastuRules.ts';
+import { addWallWithMerge } from '../wallOps.ts';
 
 function ft(v: number): number {
   return Math.round(v * 304.8);
@@ -242,5 +246,70 @@ describe('roomPhotoArranger', () => {
     const wardMove = res.moves.find((m) => m.itemId === 'ward-1')!;
     expect(wardMove.toCompassDir).not.toBe('East');
     expect(res.houseZoneAdvice).toContain('Vastu-favorable');
+  });
+
+  it('remaps arranged single-room furniture cleanly inside a larger floor plan sub-room', () => {
+    const res = solveRoomArrangement({
+      roomType: 'bedroom',
+      breadthMm: ft(12),
+      lengthMm: ft(14),
+      plotFacing: 'east',
+      aheadWallCompass: 'north',
+      behindCameraDoor: true,
+      alignVastu: true,
+      suggestNewItems: false,
+      confirmedItems: [
+        {
+          id: 'b-1',
+          label: 'Queen Bed',
+          catalogId: 'bed-queen',
+          photoWall: 'ahead',
+          currentOrientationNote: 'North wall',
+          approxSizeNote: 'queen',
+          included: true,
+        },
+      ],
+      detectedOpenings: [],
+      optionalNewItems: [],
+    });
+
+    const houseConfig = {
+      ...res.arrangedProject.config,
+      breadthMm: ft(30),
+      lengthMm: ft(40),
+    };
+    let walls = generateBoundaryWalls(houseConfig);
+    walls = addWallWithMerge(walls, {
+      id: 'iw-horiz',
+      start: { x: 0, y: ft(14) },
+      end: { x: ft(30), y: ft(14) },
+      thicknessMm: 114.3,
+      heightMm: 3048,
+      role: 'interior',
+      alignment: 'center',
+    });
+    walls = addWallWithMerge(walls, {
+      id: 'iw-split',
+      start: { x: ft(15), y: 0 },
+      end: { x: ft(15), y: ft(14) },
+      thicknessMm: 114.3,
+      heightMm: 3048,
+      role: 'interior',
+      alignment: 'center',
+    });
+    const rooms = detectRooms(walls, []);
+    const rightRoom = rooms.find((r) => r.center.x > ft(15))!;
+    expect(rightRoom).toBeDefined();
+
+    const remapped = remapArrangedFurnitureToRoom(
+      res.arrangedProject,
+      rightRoom,
+      walls
+    );
+    expect(remapped).toHaveLength(1);
+    expect(remapped[0].x).toBeGreaterThan(ft(15));
+    expect(remapped[0].x).toBeLessThan(ft(30));
+    expect(remapped[0].y).toBeGreaterThan(0);
+    expect(remapped[0].y).toBeLessThan(ft(14));
   });
 });

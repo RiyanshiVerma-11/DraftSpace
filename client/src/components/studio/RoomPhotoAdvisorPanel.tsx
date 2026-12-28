@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Camera,
   CheckCircle2,
+  ClipboardPaste,
   Compass,
   ImagePlus,
   Loader2,
@@ -11,6 +12,8 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Upload,
+  X,
 } from 'lucide-react';
 import {
   aiApi,
@@ -34,11 +37,23 @@ import type {
   UnitType,
 } from '../../types/floorplan.ts';
 
+export interface RoomPhotoTargetContext {
+  id: string;
+  name: string;
+  type: RoomType;
+  widthMm: number;
+  heightMm: number;
+  houseZone: CompassZone8;
+  aheadWallCompass: FacingDirection;
+}
+
 interface RoomPhotoAdvisorPanelProps {
   provider: AiProviderMode;
   hasCloudKey: boolean;
   defaultUnit?: UnitType;
   defaultPlotFacing?: FacingDirection;
+  targetRoom?: RoomPhotoTargetContext | null;
+  onApplyToTargetRoom?: (roomId: string, arrangedProject: FloorPlanProject) => void;
   onApplyToStudio?: (project: FloorPlanProject) => void;
   onOpenAsNewProject?: (project: FloorPlanProject) => Promise<void>;
 }
@@ -98,11 +113,21 @@ const QUICK_ADD_CATALOG_IDS = [
   'fridge',
 ];
 
-async function compressPhotoToDataUrl(
+export interface CompressedPhotoInfo {
+  dataUrl: string;
+  width: number;
+  height: number;
+  kb: number;
+}
+
+export async function compressPhotoToDataUrl(
   file: File,
   maxEdgePx = 1024,
   quality = 0.82
-): Promise<string> {
+): Promise<CompressedPhotoInfo> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please upload an image file (JPG, PNG, or WebP).');
+  }
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result ?? ''));
@@ -110,7 +135,7 @@ async function compressPhotoToDataUrl(
     reader.readAsDataURL(file);
   });
 
-  return new Promise<string>((resolve) => {
+  return new Promise<CompressedPhotoInfo>((resolve) => {
     const img = new Image();
     img.onload = () => {
       const w = img.naturalWidth || img.width;
@@ -123,13 +148,30 @@ async function compressPhotoToDataUrl(
       canvas.height = th;
       const ctx = canvas.getContext('2d');
       if (!ctx) {
-        resolve(dataUrl);
+        resolve({
+          dataUrl,
+          width: w,
+          height: h,
+          kb: Math.round((dataUrl.length * 3) / 4 / 1024),
+        });
         return;
       }
       ctx.drawImage(img, 0, 0, tw, th);
-      resolve(canvas.toDataURL('image/jpeg', quality));
+      const out = canvas.toDataURL('image/jpeg', quality);
+      resolve({
+        dataUrl: out,
+        width: tw,
+        height: th,
+        kb: Math.max(1, Math.round((out.length * 3) / 4 / 1024)),
+      });
     };
-    img.onerror = () => resolve(dataUrl);
+    img.onerror = () =>
+      resolve({
+        dataUrl,
+        width: 0,
+        height: 0,
+        kb: Math.round((dataUrl.length * 3) / 4 / 1024),
+      });
     img.src = dataUrl;
   });
 }
@@ -314,25 +356,29 @@ export const RoomPhotoAdvisorPanel: React.FC<RoomPhotoAdvisorPanelProps> = ({
   hasCloudKey,
   defaultUnit = 'ft',
   defaultPlotFacing = 'east',
+  targetRoom = null,
+  onApplyToTargetRoom,
   onApplyToStudio,
   onOpenAsNewProject,
 }) => {
-  const [unit, setUnit] = useState<UnitType>(
-    defaultUnit === 'mm' ? 'ft' : defaultUnit
+  const initUnit = defaultUnit === 'mm' ? 'ft' : defaultUnit;
+  const [unit, setUnit] = useState<UnitType>(initUnit);
+  const [roomType, setRoomType] = useState<RoomType>(
+    targetRoom?.type ?? 'bedroom'
   );
-  const [roomType, setRoomType] = useState<RoomType>('bedroom');
   const [breadthVal, setBreadthVal] = useState<number>(() =>
-    Number(fromMm(3657.6, defaultUnit === 'mm' ? 'ft' : defaultUnit).toFixed(1))
+    Number(fromMm(targetRoom?.widthMm ?? 3657.6, initUnit).toFixed(1))
   );
   const [lengthVal, setLengthVal] = useState<number>(() =>
-    Number(fromMm(4267.2, defaultUnit === 'mm' ? 'ft' : defaultUnit).toFixed(1))
+    Number(fromMm(targetRoom?.heightMm ?? 4267.2, initUnit).toFixed(1))
   );
   const [plotFacing, setPlotFacing] =
     useState<FacingDirection>(defaultPlotFacing);
-  const [aheadWallCompass, setAheadWallCompass] =
-    useState<FacingDirection>('north');
+  const [aheadWallCompass, setAheadWallCompass] = useState<FacingDirection>(
+    targetRoom?.aheadWallCompass ?? 'north'
+  );
   const [houseZone, setHouseZone] = useState<CompassZone8 | 'Unknown'>(
-    'Unknown'
+    targetRoom?.houseZone ?? 'Unknown'
   );
   const [behindCameraDoor, setBehindCameraDoor] = useState(true);
   const [alignVastu, setAlignVastu] = useState(true);
@@ -340,7 +386,17 @@ export const RoomPhotoAdvisorPanel: React.FC<RoomPhotoAdvisorPanelProps> = ({
   const [goalNotes, setGoalNotes] = useState('');
 
   const [primaryImg, setPrimaryImg] = useState<string | null>(null);
+  const [primaryMeta, setPrimaryMeta] = useState<{
+    width: number;
+    height: number;
+    kb: number;
+  } | null>(null);
   const [secondaryImg, setSecondaryImg] = useState<string | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const primaryInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const secondaryInputRef = useRef<HTMLInputElement | null>(null);
+
   const [analyzing, setAnalyzing] = useState(false);
   const [savingProj, setSavingProj] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -357,28 +413,63 @@ export const RoomPhotoAdvisorPanel: React.FC<RoomPhotoAdvisorPanelProps> = ({
   const [manualMode, setManualMode] = useState(false);
   const [addCatalogId, setAddCatalogId] = useState<string>('bed-queen');
 
-  const handlePhotoUpload = async (
-    e: React.ChangeEvent<HTMLInputElement>,
+  const ingestImageFile = async (
+    file: File,
     slot: 'primary' | 'secondary'
   ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
     setError(null);
     try {
       const compressed = await compressPhotoToDataUrl(file);
       if (slot === 'primary') {
-        setPrimaryImg(compressed);
+        setPrimaryImg(compressed.dataUrl);
+        setPrimaryMeta({
+          width: compressed.width,
+          height: compressed.height,
+          kb: compressed.kb,
+        });
         setAnalysis(null);
       } else {
-        setSecondaryImg(compressed);
+        setSecondaryImg(compressed.dataUrl);
       }
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Unable to process uploaded image.'
       );
-    } finally {
-      e.target.value = '';
     }
+  };
+
+  const handlePhotoUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    slot: 'primary' | 'secondary'
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await ingestImageFile(file, slot);
+  };
+
+  const handleDropImage = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    const file = Array.from(e.dataTransfer.files).find((f) =>
+      f.type.startsWith('image/')
+    );
+    if (!file) {
+      setError('Drop an image file (JPG, PNG, WebP).');
+      return;
+    }
+    await ingestImageFile(file, 'primary');
+  };
+
+  const handlePasteImage = async (e: React.ClipboardEvent<HTMLDivElement>) => {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imgItem = items.find((i) => i.type.startsWith('image/'));
+    if (!imgItem) return;
+    const file = imgItem.getAsFile();
+    if (!file) return;
+    e.preventDefault();
+    await ingestImageFile(file, primaryImg ? 'secondary' : 'primary');
   };
 
   const handleAnalyzePhoto = async () => {
@@ -559,58 +650,168 @@ export const RoomPhotoAdvisorPanel: React.FC<RoomPhotoAdvisorPanelProps> = ({
   };
 
   return (
-    <div className="space-y-4 text-xs">
+    <div
+      className="space-y-4 text-xs"
+      onPaste={(e) => void handlePasteImage(e)}
+    >
+      {targetRoom && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-[11px] text-indigo-950">
+          <span>
+            Designing for selected room: <b>{targetRoom.name}</b> (
+            {targetRoom.houseZone} zone) — dimensions &amp; compass pre-filled.
+          </span>
+          <span className="font-mono-tabular font-semibold text-indigo-700">
+            {breadthVal} × {lengthVal} {UNIT_SHORT[unit]}
+          </span>
+        </div>
+      )}
+
       {/* Step 1: Room Photo & Exact Orientation Inputs */}
       <div className="grid gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2">
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="font-bold text-slate-900">
-              1. Upload Room Photo
+              1. Upload Room Image
             </span>
             <span className="rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-              Groq Vision Priority
+              Drag, Upload, or Paste (Ctrl+V)
             </span>
           </div>
 
-          <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-white p-4 text-center transition hover:border-indigo-400">
+          <input
+            ref={primaryInputRef}
+            type="file"
+            accept="image/*"
+            onChange={(e) => void handlePhotoUpload(e, 'primary')}
+            className="hidden"
+          />
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={(e) => void handlePhotoUpload(e, 'primary')}
+            className="hidden"
+          />
+          <input
+            ref={secondaryInputRef}
+            type="file"
+            accept="image/*"
+            onChange={(e) => void handlePhotoUpload(e, 'secondary')}
+            className="hidden"
+          />
+
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={(e) => void handleDropImage(e)}
+            className={`relative flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-4 text-center transition ${
+              dragActive
+                ? 'border-indigo-600 bg-indigo-50/70'
+                : 'border-slate-300 bg-white hover:border-indigo-400'
+            }`}
+          >
             {primaryImg ? (
-              <img
-                src={primaryImg}
-                alt="Uploaded room"
-                className="max-h-36 rounded-lg object-contain"
-              />
+              <div className="w-full space-y-2">
+                <div className="relative flex justify-center">
+                  <img
+                    src={primaryImg}
+                    alt="Uploaded room"
+                    className="max-h-40 rounded-lg border border-slate-200 object-contain"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrimaryImg(null);
+                      setPrimaryMeta(null);
+                      setAnalysis(null);
+                    }}
+                    title="Remove photo"
+                    className="absolute right-1 top-1 rounded-full bg-slate-900/75 p-1 text-white hover:bg-rose-600"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                {primaryMeta && (
+                  <div className="font-mono-tabular text-[10px] text-slate-500">
+                    {primaryMeta.width}×{primaryMeta.height}px ·{' '}
+                    {primaryMeta.kb} KB (compressed)
+                  </div>
+                )}
+              </div>
             ) : (
-              <>
-                <Camera className="h-7 w-7 text-indigo-500" />
-                <span className="mt-1.5 font-semibold text-slate-800">
-                  Choose Room Photo (JPG / PNG / WebP)
-                </span>
-                <span className="mt-0.5 text-[10px] text-slate-500">
-                  Auto-compressed locally to save API tokens
-                </span>
-              </>
+              <div
+                onClick={() => primaryInputRef.current?.click()}
+                className="cursor-pointer py-2"
+              >
+                <Upload className="mx-auto h-7 w-7 text-indigo-500" />
+                <div className="mt-1.5 font-semibold text-slate-800">
+                  Drop room photo here, or click to browse
+                </div>
+                <div className="mt-0.5 flex items-center justify-center gap-1 text-[10px] text-slate-500">
+                  <ClipboardPaste className="h-3 w-3" />
+                  <span>JPG / PNG / WebP · or paste screenshot (Ctrl+V)</span>
+                </div>
+              </div>
             )}
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => void handlePhotoUpload(e, 'primary')}
-              className="hidden"
-            />
-          </label>
+
+            <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => primaryInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>{primaryImg ? 'Replace Image' : 'Upload Room Image'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                <Camera className="h-3.5 w-3.5 text-indigo-600" />
+                <span>Camera</span>
+              </button>
+            </div>
+          </div>
+
+          {secondaryImg && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-2">
+              <div className="flex items-center gap-2">
+                <img
+                  src={secondaryImg}
+                  alt="Second room angle"
+                  className="h-10 w-14 rounded object-cover"
+                />
+                <span className="text-[11px] font-semibold text-slate-700">
+                  2nd Angle Photo Ready
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSecondaryImg(null)}
+                className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                title="Remove 2nd angle"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
 
           <div className="flex items-center justify-between gap-2">
-            <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">
+            <button
+              type="button"
+              onClick={() => secondaryInputRef.current?.click()}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+            >
               <ImagePlus className="h-3.5 w-3.5 text-indigo-600" />
               <span>
-                {secondaryImg ? '2nd Angle Added ✓' : '+ 2nd Angle (Optional)'}
+                {secondaryImg ? 'Replace 2nd Angle' : '+ Upload 2nd Angle'}
               </span>
-              <input
-                type="file"
-                accept="image/*"
-                onChange={(e) => void handlePhotoUpload(e, 'secondary')}
-                className="hidden"
-              />
-            </label>
+            </button>
             <button
               type="button"
               onClick={handleStartManual}
@@ -1107,7 +1308,21 @@ export const RoomPhotoAdvisorPanel: React.FC<RoomPhotoAdvisorPanelProps> = ({
 
               {/* Action Footer */}
               <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-3">
-                {onApplyToStudio && (
+                {targetRoom && onApplyToTargetRoom && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onApplyToTargetRoom(
+                        targetRoom.id,
+                        arrangement.arrangedProject
+                      )
+                    }
+                    className="rounded-lg bg-indigo-600 px-4 py-2 font-bold text-white shadow-xs hover:bg-indigo-700"
+                  >
+                    Apply Furniture to {targetRoom.name}
+                  </button>
+                )}
+                {onApplyToStudio && !targetRoom && (
                   <button
                     type="button"
                     onClick={() => onApplyToStudio(arrangement.arrangedProject)}
@@ -1128,7 +1343,7 @@ export const RoomPhotoAdvisorPanel: React.FC<RoomPhotoAdvisorPanelProps> = ({
                     ) : (
                       <Sparkles className="h-3.5 w-3.5" />
                     )}
-                    <span>Open Room in 2D / 3D Studio</span>
+                    <span>Open as Standalone 2D / 3D Plan</span>
                   </button>
                 )}
               </div>

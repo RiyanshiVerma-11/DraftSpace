@@ -52,6 +52,7 @@ import {
 import {
   buildMergedCompoundStairItem,
   computeJoinedPoseWithPartner,
+  isStairItem,
   splitCompoundStairToFlights,
 } from '../core/stairs.ts';
 import {
@@ -208,6 +209,10 @@ interface StudioState {
 
   addFurniture: (item: Omit<FurnitureItem, 'id'>) => void;
   autoFurnishRoom: (roomId: string) => number;
+  applyArrangedFurnitureToRoom: (
+    roomId: string,
+    items: Array<Omit<FurnitureItem, 'id'>>
+  ) => number;
   clearRoomFurniture: (roomId: string) => void;
   setShareId: (shareId: string | null) => void;
   previewMoveFurniture: (id: string, x: number, y: number) => void;
@@ -1040,6 +1045,32 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       ...hist,
       project: applyFloorPatch(state.project, {
         furniture: [...outsideRoom, ...created],
+      }),
+      saveStatus: 'dirty',
+    });
+    return created.length;
+  },
+
+  applyArrangedFurnitureToRoom: (roomId, items) => {
+    const state = get();
+    if (!state.project) return 0;
+    const room = state.project.rooms.find((r) => r.id === roomId);
+    if (!room) return 0;
+
+    const hist = pushPast(state);
+    const keep = state.project.furniture.filter(
+      (f) =>
+        isStairItem(f) || !pointInPolygon({ x: f.x, y: f.y }, room.polygon)
+    );
+    const created: FurnitureItem[] = items.map((item) => ({
+      ...item,
+      id: createWallId('furn'),
+    }));
+
+    set({
+      ...hist,
+      project: applyFloorPatch(state.project, {
+        furniture: [...keep, ...created],
       }),
       saveStatus: 'dirty',
     });

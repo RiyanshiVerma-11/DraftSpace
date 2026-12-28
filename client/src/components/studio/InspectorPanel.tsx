@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   Calculator,
+  Camera,
   Compass,
   Copy,
   FlipHorizontal2,
@@ -80,9 +81,16 @@ const ROOM_TYPES: RoomType[] = [
 export const InspectorPanel: React.FC<{
   onOpenPlotWizard: () => void;
   onOpenBoq?: (tab?: 'boq' | 'insights') => void;
+  onOpenRoomPhotoForRoom?: (roomId: string) => void;
   className?: string;
   onCloseMobile?: () => void;
-}> = ({ onOpenPlotWizard, onOpenBoq, className, onCloseMobile }) => {
+}> = ({
+  onOpenPlotWizard,
+  onOpenBoq,
+  onOpenRoomPhotoForRoom,
+  className,
+  onCloseMobile,
+}) => {
   const {
     project,
     selectedWallId,
@@ -1537,6 +1545,17 @@ export const InspectorPanel: React.FC<{
           </div>
 
           <div className="space-y-2 border-t border-slate-200 pt-3">
+            {onOpenRoomPhotoForRoom && (
+              <button
+                type="button"
+                onClick={() => onOpenRoomPhotoForRoom(selectedRoom.id)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 py-2 font-semibold text-emerald-900 shadow-2xs transition hover:bg-emerald-100"
+              >
+                <Camera className="h-3.5 w-3.5 text-emerald-700" />
+                <span>Upload Photo of This Room</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => autoFurnishRoom(selectedRoom.id)}

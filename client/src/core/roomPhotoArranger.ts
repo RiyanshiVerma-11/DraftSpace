@@ -1051,3 +1051,77 @@ export function solveRoomArrangement(
     houseZoneAdvice: buildHouseZoneAdvice(input),
   };
 }
+
+/**
+ * Translates furniture arranged inside a standalone single-room shell into an existing
+ * room polygon on the active floor plan, scaling/clamping cleanly inside inner wall bounds.
+ */
+export function remapArrangedFurnitureToRoom(
+  arrangedProject: FloorPlanProject,
+  targetRoom: RoomZone,
+  targetWalls: WallSegment[]
+): Array<Omit<FurnitureItem, 'id'>> {
+  const srcRoom = arrangedProject.rooms[0];
+  if (!srcRoom) return [];
+
+  const srcBox = getRoomInnerBounds(srcRoom, arrangedProject.walls);
+  const dstBox = getRoomInnerBounds(targetRoom, targetWalls);
+  const scaleX = dstBox.width / Math.max(1, srcBox.width);
+  const scaleY = dstBox.height / Math.max(1, srcBox.height);
+
+  return arrangedProject.furniture.map((item) => {
+    const relX = (item.x - srcBox.minX) / Math.max(1, srcBox.width);
+    const relY = (item.y - srcBox.minY) / Math.max(1, srcBox.height);
+
+    const rot90 = Math.abs(item.rotationDeg % 180) === 90;
+    const rawW = item.widthMm;
+    const rawD = item.depthMm;
+    const effW = rot90 ? rawD : rawW;
+    const effD = rot90 ? rawW : rawD;
+
+    let nextW = rawW;
+    let nextD = rawD;
+    if (effW > dstBox.width - 120 || effD > dstBox.height - 120) {
+      const fit = Math.min(
+        (dstBox.width - 120) / Math.max(1, effW),
+        (dstBox.height - 120) / Math.max(1, effD),
+        scaleX,
+        scaleY,
+        1
+      );
+      nextW = Math.max(350, Math.round(rawW * fit));
+      nextD = Math.max(350, Math.round(rawD * fit));
+    }
+
+    const nextEff = getEffectiveFootprint(nextW, nextD, item.rotationDeg);
+    const pad = 60;
+    const minX = dstBox.minX + nextEff.effW / 2 + pad;
+    const maxX = dstBox.maxX - nextEff.effW / 2 - pad;
+    const minY = dstBox.minY + nextEff.effD / 2 + pad;
+    const maxY = dstBox.maxY - nextEff.effD / 2 - pad;
+
+    const mappedX = dstBox.minX + relX * dstBox.width;
+    const mappedY = dstBox.minY + relY * dstBox.height;
+
+    return {
+      catalogId: item.catalogId,
+      name: item.name,
+      category: item.category,
+      x: Math.round(
+        minX <= maxX
+          ? Math.max(minX, Math.min(maxX, mappedX))
+          : dstBox.minX + dstBox.width / 2
+      ),
+      y: Math.round(
+        minY <= maxY
+          ? Math.max(minY, Math.min(maxY, mappedY))
+          : dstBox.minY + dstBox.height / 2
+      ),
+      widthMm: nextW,
+      depthMm: nextD,
+      heightMm: item.heightMm,
+      rotationDeg: item.rotationDeg,
+    };
+  });
+}
+

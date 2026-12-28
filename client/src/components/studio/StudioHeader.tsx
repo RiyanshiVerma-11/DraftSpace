@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Box,
   Calculator,
+  Camera,
   Check,
   ChevronDown,
   Columns2,
@@ -32,6 +33,7 @@ interface StudioHeaderProps {
   onOpenPlotWizard: () => void;
   onOpenBoq?: () => void;
   onOpenAiStudio?: () => void;
+  onOpenRoomPhoto?: () => void;
   onOpenShare: () => void;
   onOpenExport: () => void;
   onSaveNow: () => void;
@@ -49,6 +51,7 @@ const UNIT_OPTIONS: Array<{ value: UnitType; label: string; short: string }> = [
 export const StudioHeader: React.FC<StudioHeaderProps> = ({
   onOpenPlotWizard,
   onOpenAiStudio,
+  onOpenRoomPhoto,
   onOpenShare,
   onOpenExport,
   onSaveNow,
@@ -529,6 +532,18 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
                   : 'Saved'}
           </span>
         </button>
+
+        {onOpenRoomPhoto && (
+          <button
+            type="button"
+            onClick={onOpenRoomPhoto}
+            title="Upload Room Photo for AI Furniture & Vastu Arrangement"
+            className="hidden shrink-0 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 sm:flex"
+          >
+            <Camera className="h-3.5 w-3.5 text-emerald-700" />
+            <span>Room Photo</span>
+          </button>
+        )}
 
         {onOpenAiStudio && (
           <button

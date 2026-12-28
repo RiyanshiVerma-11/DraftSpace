@@ -29,19 +29,27 @@ import {
   buildProjectSummaryForAi,
   type SpaceIssue,
 } from '../../core/spaceCritic.ts';
+import { getCompassMapping } from '../../core/geometry.ts';
+import { remapArrangedFurnitureToRoom } from '../../core/roomPhotoArranger.ts';
+import { getCompassZoneForPoint } from '../../core/vastuRules.ts';
 import { useStudioStore } from '../../store/studioStore.ts';
 import type { RoomType } from '../../types/floorplan.ts';
 import { AiPromptBriefForm } from './AiPromptBriefForm.tsx';
-import { RoomPhotoAdvisorPanel } from './RoomPhotoAdvisorPanel.tsx';
+import {
+  RoomPhotoAdvisorPanel,
+  type RoomPhotoTargetContext,
+} from './RoomPhotoAdvisorPanel.tsx';
 
 interface AiStudioModalProps {
   initialTab?: 'prompt' | 'critic' | 'photo';
+  targetRoomId?: string | null;
   onClose: () => void;
   onFitAfterGenerate: () => void;
 }
 
 export const AiStudioModal: React.FC<AiStudioModalProps> = ({
   initialTab = 'prompt',
+  targetRoomId = null,
   onClose,
   onFitAfterGenerate,
 }) => {
@@ -49,6 +57,7 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
   const {
     project,
     applyGeneratedFloorPlan,
+    applyArrangedFurnitureToRoom,
     selectWall,
     selectOpening,
     selectFurniture,
@@ -57,6 +66,9 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
   } = useStudioStore();
 
   const [tab, setTab] = useState<'prompt' | 'critic' | 'photo'>(initialTab);
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
   const [filterSev, setFilterSev] = useState<'all' | 'critical' | 'warning' | 'tip'>(
     'all'
   );
@@ -95,6 +107,25 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
     () => (project ? analyzeSpaceErgonomics(project) : null),
     [project]
   );
+
+  const targetRoomContext = useMemo<RoomPhotoTargetContext | null>(() => {
+    if (!project || !targetRoomId) return null;
+    const room = project.rooms.find((r) => r.id === targetRoomId);
+    if (!room) return null;
+    const compass = getCompassMapping(
+      project.config.facing,
+      project.config.orientationMode
+    );
+    return {
+      id: room.id,
+      name: room.name,
+      type: room.type,
+      widthMm: room.widthMm,
+      heightMm: room.heightMm,
+      houseZone: getCompassZoneForPoint(room.center, project),
+      aheadWallCompass: compass.edges.top,
+    };
+  }, [project, targetRoomId]);
 
   if (!project) return null;
 
@@ -388,10 +419,25 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
         <div className="flex-1 overflow-y-auto p-6 text-xs">
           {tab === 'photo' ? (
             <RoomPhotoAdvisorPanel
+              key={targetRoomContext?.id ?? 'standalone-photo'}
               provider={provider}
               hasCloudKey={hasCloudKey}
               defaultUnit={project.config.unit}
               defaultPlotFacing={project.config.facing}
+              targetRoom={targetRoomContext}
+              onApplyToTargetRoom={(roomId, arrangedProj) => {
+                const room = project.rooms.find((r) => r.id === roomId);
+                if (!room) return;
+                const mapped = remapArrangedFurnitureToRoom(
+                  arrangedProj,
+                  room,
+                  project.walls
+                );
+                applyArrangedFurnitureToRoom(roomId, mapped);
+                setTool('select');
+                selectRoom(roomId);
+                onClose();
+              }}
               onApplyToStudio={(arrangedProj) => {
                 applyGeneratedFloorPlan({
                   config: arrangedProj.config,
