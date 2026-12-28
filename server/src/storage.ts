@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 
 export interface StoredUser {
   id: string;
@@ -44,7 +45,10 @@ interface DatabaseSchema {
   projects: StoredProject[];
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = process.env.DATA_DIR?.trim()
+  ? path.resolve(process.env.DATA_DIR.trim())
+  : path.resolve(__dirname, '..', 'data');
 const DB_PATH = path.join(DATA_DIR, 'db.json');
 
 let dbCache: DatabaseSchema | null = null;

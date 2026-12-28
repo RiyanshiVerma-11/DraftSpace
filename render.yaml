@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: draftspace-studio
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build:render
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DATA_DIR
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
