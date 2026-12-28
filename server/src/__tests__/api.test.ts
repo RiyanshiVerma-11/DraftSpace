@@ -168,5 +168,15 @@ describe('Auth & Project API', () => {
     });
     // Without .env keys set in test env, returns 400 NO_API_KEY_CONFIGURED cleanly
     expect([400, 200, 502]).toContain(emptyGen.status);
+
+    const missingPhoto = await fetch(`${baseUrl}/ai/analyze-room-photo`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ roomType: 'bedroom' }),
+    });
+    expect(missingPhoto.status).toBe(400);
   });
 });

@@ -8,6 +8,8 @@ export interface StructuredAiRequest {
   systemPrompt: string;
   userPrompt: string;
   imageDataUrl?: string;
+  secondaryImageDataUrl?: string;
+  preferOrder?: Array<'gemini' | 'groq'>;
 }
 
 export interface StructuredAiResult<T> {
@@ -39,6 +41,7 @@ export async function callGeminiJson<T>(opts: {
   systemPrompt: string;
   userPrompt: string;
   imageDataUrl?: string;
+  secondaryImageDataUrl?: string;
 }): Promise<{ data: T; model: string }> {
   const models = [
     'gemini-2.5-flash',
@@ -50,8 +53,9 @@ export async function callGeminiJson<T>(opts: {
     { text: `${opts.systemPrompt}\n\n${opts.userPrompt}` },
   ];
 
-  if (opts.imageDataUrl) {
-    const parsed = parseDataUrl(opts.imageDataUrl);
+  for (const img of [opts.imageDataUrl, opts.secondaryImageDataUrl]) {
+    if (!img) continue;
+    const parsed = parseDataUrl(img);
     if (parsed) {
       parts.push({
         inlineData: {
@@ -116,6 +120,7 @@ export async function callGroqJson<T>(opts: {
   systemPrompt: string;
   userPrompt: string;
   imageDataUrl?: string;
+  secondaryImageDataUrl?: string;
 }): Promise<{ data: T; model: string }> {
   const models = opts.imageDataUrl
     ? [
@@ -134,6 +139,14 @@ export async function callGroqJson<T>(opts: {
     ? [
         { type: 'text', text: opts.userPrompt },
         { type: 'image_url', image_url: { url: opts.imageDataUrl } },
+        ...(opts.secondaryImageDataUrl
+          ? [
+              {
+                type: 'image_url',
+                image_url: { url: opts.secondaryImageDataUrl },
+              },
+            ]
+          : []),
       ]
     : opts.userPrompt;
 
@@ -194,14 +207,14 @@ export async function invokeStructuredAi<T>(
   req: StructuredAiRequest
 ): Promise<StructuredAiResult<T>> {
   const order: Array<'gemini' | 'groq'> =
-    req.provider === 'gemini'
+    req.preferOrder ??
+    (req.provider === 'gemini'
       ? ['gemini', 'groq']
       : req.provider === 'groq'
         ? ['groq', 'gemini']
-        : ['gemini', 'groq'];
+        : ['gemini', 'groq']);
 
-  // When a specific provider is explicitly requested, try it first; only fall back if unconfigured?
-  // Better: if explicitly 'gemini' or 'groq', only use that provider unless in 'auto'.
+  // When a specific provider is explicitly requested, only use that provider unless in 'auto'.
   const candidates =
     req.provider === 'auto'
       ? order
@@ -217,6 +230,7 @@ export async function invokeStructuredAi<T>(
           systemPrompt: req.systemPrompt,
           userPrompt: req.userPrompt,
           imageDataUrl: req.imageDataUrl,
+          secondaryImageDataUrl: req.secondaryImageDataUrl,
         });
         return { data: res.data, usedProvider: 'gemini', model: res.model };
       } catch (err) {
@@ -231,6 +245,7 @@ export async function invokeStructuredAi<T>(
           systemPrompt: req.systemPrompt,
           userPrompt: req.userPrompt,
           imageDataUrl: req.imageDataUrl,
+          secondaryImageDataUrl: req.secondaryImageDataUrl,
         });
         return { data: res.data, usedProvider: 'groq', model: res.model };
       } catch (err) {

@@ -558,3 +558,250 @@ STRICTLY preserve the exact wall positions, door/window openings, camera perspec
 
   res.status(502).json({ error: lastError });
 });
+
+type PhotoWallPos = 'ahead' | 'left' | 'right' | 'center' | 'foreground';
+
+function normalizePhotoWall(raw: unknown): PhotoWallPos {
+  const s = String(raw ?? '').toLowerCase().trim();
+  if (s === 'ahead' || s === 'back' || s === 'far' || s === 'front') return 'ahead';
+  if (s === 'left') return 'left';
+  if (s === 'right') return 'right';
+  if (s === 'foreground' || s === 'behind' || s === 'near') return 'foreground';
+  return 'center';
+}
+
+const VALID_FURNITURE_SET = new Set(VALID_FURNITURE_IDS);
+
+function normalizeCatalogId(raw: unknown): string {
+  const id = String(raw ?? '').trim().toLowerCase();
+  if (VALID_FURNITURE_SET.has(id)) return id;
+  if (/king/.test(id)) return 'bed-king';
+  if (/queen|double\s*bed|bed/.test(id)) return 'bed-queen';
+  if (/single.*bed|twin/.test(id)) return 'bed-single';
+  if (/sectional|l-sofa|l\s*shaped\s*sofa/.test(id)) return 'sofa-l';
+  if (/sofa|couch/.test(id)) return 'sofa-3seat';
+  if (/armchair|chair|recliner/.test(id)) return 'armchair';
+  if (/coffee|center\s*table/.test(id)) return 'coffee-table';
+  if (/tv|media|console/.test(id)) return 'tv-console';
+  if (/wardrobe|closet|almirah|almira|cupboard/.test(id)) return 'wardrobe';
+  if (/desk|study|workstation|table/.test(id)) return 'study-desk';
+  if (/dining.*6/.test(id)) return 'dining-6';
+  if (/dining/.test(id)) return 'dining-4';
+  if (/puja|pooja|mandir|temple/.test(id)) return 'puja-temple-compact';
+  if (/fridge|refrigerator/.test(id)) return 'fridge';
+  if (/stove|hob/.test(id)) return 'stove-hob';
+  if (/toilet|wc/.test(id)) return 'toilet';
+  if (/sink|basin|vanity/.test(id)) return 'vanity-sink';
+  return 'custom';
+}
+
+aiRouter.post(
+  '/analyze-room-photo',
+  async (req: AuthenticatedRequest, res: Response) => {
+    const {
+      imageDataUrl,
+      secondaryImageDataUrl,
+      roomType,
+      dimensionsLabel,
+      plotFacing,
+      aheadWallCompass,
+      houseZone,
+      behindCameraDoor,
+      suggestNewItems,
+      goalNotes,
+      provider,
+    } = req.body as {
+      imageDataUrl?: string;
+      secondaryImageDataUrl?: string;
+      roomType?: string;
+      dimensionsLabel?: string;
+      plotFacing?: string;
+      aheadWallCompass?: string;
+      houseZone?: string;
+      behindCameraDoor?: boolean;
+      suggestNewItems?: boolean;
+      goalNotes?: string;
+      provider?: unknown;
+    };
+
+    if (!imageDataUrl || typeof imageDataUrl !== 'string') {
+      res.status(400).json({ error: 'Room imageDataUrl is required.' });
+      return;
+    }
+
+    const creds = resolveAiCredentials(req.headers);
+    const allowNewItems = Boolean(suggestNewItems);
+
+    const systemPrompt = `You are an interior spatial analyst. Inspect the uploaded real room photo(s) carefully and extract ONLY what is genuinely visible so a deterministic layout and Vastu engine can compute exact furniture placements.
+
+RULES:
+1. Map every visible major furniture piece to one of these exact catalogIds (or "custom" only if none apply):
+   ${VALID_FURNITURE_IDS.join(', ')}.
+2. For each detected furniture item, identify which wall/area of the PRIMARY photo it sits on ("ahead" = far wall straight ahead, "left" = left wall, "right" = right wall, "center" = middle floor area, "foreground" = close to camera).
+3. Detect visible windows and doors ("ahead", "left", "right", or "foreground") and note light/glare or walkway pinch points.
+4. Keep "aestheticTips" focused on rearranging/organizing what is already in the room (cables, clutter grouping, rug alignment, curtain opening, clearing window light).
+5. STRICT INVENTORY RULE:
+   ${
+     allowNewItems
+       ? 'The user opted IN to "Suggest new items according to Vastu". You may include 1-3 compact, practical "optionalNewItems" and up to 3 non-destructive "upayTips". Keep them clearly separate from existing items.'
+       : 'The user wants EXISTING FURNITURE ONLY. You MUST return "optionalNewItems": [] and "upayTips": []. Do NOT suggest buying new sofas, plants, lamps, or extra tables.'
+   }
+6. Do NOT invent compass directions on your own — report relative photo walls ("ahead", "left", "right", "foreground"); the client CAD engine computes North/East/South/West deterministically from user inputs.
+
+Return ONLY valid JSON:
+{
+  "detectedRoomType": "living" | "bedroom" | "study" | "dining" | "kitchen" | "bathroom" | "custom",
+  "summary": "1-2 crisp sentences describing what you see in the room photo and its main layout bottleneck.",
+  "existingFurniture": [
+    {
+      "label": "Short descriptive name (e.g., Wooden Queen Bed)",
+      "catalogId": "one of valid catalogIds or custom",
+      "photoWall": "ahead" | "left" | "right" | "center" | "foreground",
+      "currentOrientationNote": "e.g. headboard against window wall ahead",
+      "approxSizeNote": "e.g. standard queen / compact 2-door"
+    }
+  ],
+  "openings": [
+    {
+      "kind": "window" | "door",
+      "photoWall": "ahead" | "left" | "right" | "foreground",
+      "note": "e.g. large double window with glare on left wall"
+    }
+  ],
+  "lightingIssues": ["concise issue if any"],
+  "clutterNotes": ["concise declutter tip grounded in visible items"],
+  "aestheticTips": ["concise rearrangement/styling tip using existing items"],
+  "optionalNewItems": [
+    {
+      "label": "Item name",
+      "catalogId": "valid catalogId or custom",
+      "reason": "Why it helps aesthetics or Vastu",
+      "targetWallNote": "Where to place it"
+    }
+  ],
+  "upayTips": ["short non-destructive Vastu Upay tip if applicable"]
+}`;
+
+    const userContext = [
+      roomType ? `User room type: ${roomType}` : '',
+      dimensionsLabel ? `Dimensions: ${dimensionsLabel}` : '',
+      plotFacing ? `Plot facing: ${plotFacing}` : '',
+      aheadWallCompass
+        ? `Wall straight ahead in photo faces/sits at compass side: ${aheadWallCompass}`
+        : '',
+      houseZone ? `Room location in house: ${houseZone}` : '',
+      behindCameraDoor
+        ? 'Note: User indicated there is a room entry door behind/near the camera.'
+        : '',
+      goalNotes ? `User preference: ${goalNotes}` : '',
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    try {
+      const result = await invokeStructuredAi<{
+        detectedRoomType?: string;
+        summary?: string;
+        existingFurniture?: Array<{
+          label?: string;
+          catalogId?: string;
+          photoWall?: string;
+          currentOrientationNote?: string;
+          approxSizeNote?: string;
+        }>;
+        openings?: Array<{
+          kind?: string;
+          photoWall?: string;
+          note?: string;
+        }>;
+        lightingIssues?: string[];
+        clutterNotes?: string[];
+        aestheticTips?: string[];
+        optionalNewItems?: Array<{
+          label?: string;
+          catalogId?: string;
+          reason?: string;
+          targetWallNote?: string;
+        }>;
+        upayTips?: string[];
+      }>({
+        provider: parseProviderChoice(provider),
+        preferOrder: ['groq', 'gemini'],
+        creds,
+        systemPrompt,
+        userPrompt:
+          userContext ||
+          'Analyze this room photo and extract all visible furniture, openings, lighting, and layout tips.',
+        imageDataUrl,
+        secondaryImageDataUrl:
+          typeof secondaryImageDataUrl === 'string' && secondaryImageDataUrl
+            ? secondaryImageDataUrl
+            : undefined,
+      });
+
+      const raw = result.data ?? {};
+      const existingFurniture = Array.isArray(raw.existingFurniture)
+        ? raw.existingFurniture
+            .filter((f) => f && (f.label || f.catalogId))
+            .slice(0, 14)
+            .map((f) => ({
+              label: String(f.label ?? 'Furniture Item').trim(),
+              catalogId: normalizeCatalogId(f.catalogId || f.label),
+              photoWall: normalizePhotoWall(f.photoWall),
+              currentOrientationNote: String(
+                f.currentOrientationNote ?? ''
+              ).trim(),
+              approxSizeNote: String(f.approxSizeNote ?? 'standard').trim(),
+            }))
+        : [];
+
+      const openings = Array.isArray(raw.openings)
+        ? raw.openings.slice(0, 8).map((o) => ({
+            kind:
+              String(o.kind ?? '').toLowerCase() === 'door'
+                ? ('door' as const)
+                : ('window' as const),
+            photoWall: normalizePhotoWall(o.photoWall),
+            note: String(o.note ?? '').trim(),
+          }))
+        : [];
+
+      const cleanStrList = (arr: unknown, max = 5): string[] =>
+        Array.isArray(arr)
+          ? arr
+              .map((s) => String(s ?? '').trim())
+              .filter(Boolean)
+              .slice(0, max)
+          : [];
+
+      const optionalNewItems =
+        allowNewItems && Array.isArray(raw.optionalNewItems)
+          ? raw.optionalNewItems.slice(0, 4).map((n) => ({
+              label: String(n.label ?? 'Suggested Item').trim(),
+              catalogId: normalizeCatalogId(n.catalogId || n.label),
+              reason: String(n.reason ?? '').trim(),
+              targetWallNote: String(n.targetWallNote ?? '').trim(),
+            }))
+          : [];
+
+      res.json({
+        detectedRoomType: String(raw.detectedRoomType ?? roomType ?? 'custom'),
+        summary: String(raw.summary ?? '').trim(),
+        existingFurniture,
+        openings,
+        lightingIssues: cleanStrList(raw.lightingIssues),
+        clutterNotes: cleanStrList(raw.clutterNotes),
+        aestheticTips: cleanStrList(raw.aestheticTips),
+        optionalNewItems,
+        upayTips: allowNewItems ? cleanStrList(raw.upayTips, 4) : [],
+        usedProvider: result.usedProvider,
+        model: result.model,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Room photo analysis failed';
+      const status = msg === 'NO_API_KEY_CONFIGURED' ? 400 : 502;
+      res.status(status).json({ error: msg });
+    }
+  }
+);
