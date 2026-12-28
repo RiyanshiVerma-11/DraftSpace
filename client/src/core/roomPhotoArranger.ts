@@ -47,7 +47,8 @@ export interface RoomArrangementInput {
   breadthMm: number;
   lengthMm: number;
   plotFacing: FacingDirection;
-  aheadWallCompass: FacingDirection;
+  roomGateFacing?: FacingDirection;
+  aheadWallCompass?: FacingDirection;
   houseZone?: CompassZone8 | 'Unknown';
   behindCameraDoor?: boolean;
   alignVastu: boolean;
@@ -220,8 +221,11 @@ function buildSingleRoomShell(input: RoomArrangementInput): {
   const breadthMm = Math.max(minDim, Math.round(input.breadthMm));
   const lengthMm = Math.max(minDim, Math.round(input.lengthMm));
 
-  // In front-bottom mode, edges.top is opposite(config.facing).
-  const roomConfigFacing = oppositeDirection(input.aheadWallCompass);
+  // In front-bottom mode, edges.bottom === config.facing (the room gate wall behind camera)
+  // and edges.top === opposite(config.facing) (the wall straight ahead in the photo).
+  const roomConfigFacing =
+    input.roomGateFacing ??
+    oppositeDirection(input.aheadWallCompass ?? 'north');
 
   const config: ProjectConfig = {
     unit: 'ft',
@@ -626,7 +630,7 @@ function describeEdgeLabel(
     edge === 'top'
       ? 'Ahead wall'
       : edge === 'bottom'
-        ? 'Behind-camera wall'
+        ? 'Gate wall'
         : edge === 'left'
           ? 'Left wall'
           : 'Right wall';
@@ -670,7 +674,7 @@ function buildHouseZoneAdvice(input: RoomArrangementInput): string | null {
   if (!input.alignVastu) return null;
   const pf = capDir(input.plotFacing);
   if (!input.houseZone || input.houseZone === 'Unknown') {
-    return `Plot is ${pf}-facing. Within this room, compass alignments follow the wall direction you set above.`;
+    return `Plot is ${pf}-facing. Within this room, compass alignments follow the room gate facing you selected.`;
   }
   const idealMap: Partial<Record<RoomType, CompassZone8[]>> = {
     bedroom: ['South-West', 'South', 'West'],

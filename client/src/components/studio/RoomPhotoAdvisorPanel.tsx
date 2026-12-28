@@ -23,8 +23,9 @@ import {
   type PhotoWallPosition,
 } from '../../api/client.ts';
 import { FURNITURE_CATALOG } from '../../core/furnitureCatalog.ts';
-import { lerp, wallToPolygon } from '../../core/geometry.ts';
+import { getCompassMapping, lerp, wallToPolygon } from '../../core/geometry.ts';
 import {
+  oppositeDirection,
   solveRoomArrangement,
   type ConfirmedPhotoFurniture,
 } from '../../core/roomPhotoArranger.ts';
@@ -44,7 +45,7 @@ export interface RoomPhotoTargetContext {
   widthMm: number;
   heightMm: number;
   houseZone: CompassZone8;
-  aheadWallCompass: FacingDirection;
+  roomGateFacing: FacingDirection;
 }
 
 interface RoomPhotoAdvisorPanelProps {
@@ -235,7 +236,7 @@ const MiniRoomSvg: React.FC<{
           fontWeight="700"
           fill={compassEdges.bottom === 'north' ? '#DC2626' : '#475569'}
         >
-          {compassEdges.bottom.toUpperCase()} (Camera)
+          {compassEdges.bottom.toUpperCase()} (Gate)
         </text>
         <text
           x={-pad * 0.45}
@@ -374,8 +375,8 @@ export const RoomPhotoAdvisorPanel: React.FC<RoomPhotoAdvisorPanelProps> = ({
   );
   const [plotFacing, setPlotFacing] =
     useState<FacingDirection>(defaultPlotFacing);
-  const [aheadWallCompass, setAheadWallCompass] = useState<FacingDirection>(
-    targetRoom?.aheadWallCompass ?? 'north'
+  const [roomGateFacing, setRoomGateFacing] = useState<FacingDirection>(
+    targetRoom?.roomGateFacing ?? defaultPlotFacing
   );
   const [houseZone, setHouseZone] = useState<CompassZone8 | 'Unknown'>(
     targetRoom?.houseZone ?? 'Unknown'
@@ -486,7 +487,8 @@ export const RoomPhotoAdvisorPanel: React.FC<RoomPhotoAdvisorPanelProps> = ({
         roomType,
         dimensionsLabel: `${breadthVal} ${UNIT_SHORT[unit]} wide x ${lengthVal} ${UNIT_SHORT[unit]} deep`,
         plotFacing,
-        aheadWallCompass,
+        roomGateFacing,
+        aheadWallCompass: oppositeDirection(roomGateFacing),
         houseZone: houseZone === 'Unknown' ? undefined : houseZone,
         behindCameraDoor,
         suggestNewItems,
@@ -598,7 +600,7 @@ export const RoomPhotoAdvisorPanel: React.FC<RoomPhotoAdvisorPanelProps> = ({
       breadthMm,
       lengthMm,
       plotFacing,
-      aheadWallCompass,
+      roomGateFacing,
       houseZone,
       behindCameraDoor,
       alignVastu,
@@ -617,7 +619,7 @@ export const RoomPhotoAdvisorPanel: React.FC<RoomPhotoAdvisorPanelProps> = ({
     lengthVal,
     unit,
     plotFacing,
-    aheadWallCompass,
+    roomGateFacing,
     houseZone,
     behindCameraDoor,
     alignVastu,
@@ -625,6 +627,11 @@ export const RoomPhotoAdvisorPanel: React.FC<RoomPhotoAdvisorPanelProps> = ({
     confirmedItems,
     detectedOpenings,
   ]);
+
+  const previewEdges = useMemo(
+    () => getCompassMapping(roomGateFacing, 'front-bottom').edges,
+    [roomGateFacing]
+  );
 
   const newItemIdSet = useMemo(
     () => new Set(arrangement?.addedItems.map((a) => a.itemId) ?? []),
@@ -919,22 +926,29 @@ export const RoomPhotoAdvisorPanel: React.FC<RoomPhotoAdvisorPanelProps> = ({
             </div>
             <div>
               <label className="mb-0.5 block text-[10px] font-semibold text-slate-600">
-                Wall Ahead in Photo Is:
+                Room Gate Facing (Photo from Gate)
               </label>
               <select
-                value={aheadWallCompass}
+                value={roomGateFacing}
                 onChange={(e) =>
-                  setAheadWallCompass(e.target.value as FacingDirection)
+                  setRoomGateFacing(e.target.value as FacingDirection)
                 }
                 className="w-full rounded-lg border border-indigo-300 bg-indigo-50/70 px-2 py-1.5 text-xs font-bold text-indigo-950"
               >
                 {DIRECTIONS.map((d) => (
                   <option key={d.value} value={d.value}>
-                    {d.label} Wall
+                    {d.label}-Facing Gate
                   </option>
                 ))}
               </select>
             </div>
+          </div>
+
+          <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 px-2.5 py-1.5 text-[10.5px] font-medium text-indigo-950">
+            Standing at <b>{previewEdges.bottom.toUpperCase()}</b> gate → Ahead
+            wall: <b>{previewEdges.top.toUpperCase()}</b> · Left:{' '}
+            <b>{previewEdges.left.toUpperCase()}</b> · Right:{' '}
+            <b>{previewEdges.right.toUpperCase()}</b>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
@@ -964,7 +978,7 @@ export const RoomPhotoAdvisorPanel: React.FC<RoomPhotoAdvisorPanelProps> = ({
                   onChange={(e) => setBehindCameraDoor(e.target.checked)}
                   className="rounded border-slate-300 text-indigo-600"
                 />
-                <span>Door behind camera</span>
+                <span>Photo taken from room gate</span>
               </label>
             </div>
           </div>

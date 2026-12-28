@@ -15,7 +15,7 @@ function ft(v: number): number {
 }
 
 describe('roomPhotoArranger', () => {
-  it('maps aheadWallCompass to exact 4-wall room compass edges', () => {
+  it('maps aheadWallCompass and roomGateFacing to exact 4-wall compass edges', () => {
     const res = solveRoomArrangement({
       roomType: 'bedroom',
       breadthMm: ft(12),
@@ -34,6 +34,26 @@ describe('roomPhotoArranger', () => {
       right: 'east',
       bottom: 'south',
       left: 'west',
+    });
+
+    const westGate = solveRoomArrangement({
+      roomType: 'bedroom',
+      breadthMm: ft(12),
+      lengthMm: ft(14),
+      plotFacing: 'west',
+      roomGateFacing: 'west',
+      alignVastu: true,
+      suggestNewItems: false,
+      confirmedItems: [],
+      detectedOpenings: [],
+      optionalNewItems: [],
+    });
+
+    expect(westGate.roomCompassEdges).toEqual({
+      top: 'east',
+      right: 'south',
+      bottom: 'west',
+      left: 'north',
     });
     expect(oppositeDirection('north')).toBe('south');
     expect(oppositeDirection('east')).toBe('west');

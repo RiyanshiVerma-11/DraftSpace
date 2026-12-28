@@ -29,9 +29,12 @@ import {
   buildProjectSummaryForAi,
   type SpaceIssue,
 } from '../../core/spaceCritic.ts';
-import { getCompassMapping } from '../../core/geometry.ts';
+import { getCompassMapping, lerp } from '../../core/geometry.ts';
 import { remapArrangedFurnitureToRoom } from '../../core/roomPhotoArranger.ts';
-import { getCompassZoneForPoint } from '../../core/vastuRules.ts';
+import {
+  getCompassZoneForPoint,
+  vectorToCardinal,
+} from '../../core/vastuRules.ts';
 import { useStudioStore } from '../../store/studioStore.ts';
 import type { RoomType } from '../../types/floorplan.ts';
 import { AiPromptBriefForm } from './AiPromptBriefForm.tsx';
@@ -116,6 +119,35 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
       project.config.facing,
       project.config.orientationMode
     );
+    let roomGateFacing = compass.edges.bottom;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const p of room.polygon) {
+      minX = Math.min(minX, p.x);
+      minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x);
+      maxY = Math.max(maxY, p.y);
+    }
+    for (const op of project.openings) {
+      if (!op.type.startsWith('door')) continue;
+      const host = project.walls.find((w) => w.id === op.wallId);
+      if (!host) continue;
+      const pos = lerp(host.start, host.end, op.offsetRatio);
+      if (
+        pos.x >= minX - 300 &&
+        pos.x <= maxX + 300 &&
+        pos.y >= minY - 300 &&
+        pos.y <= maxY + 300
+      ) {
+        roomGateFacing = vectorToCardinal(
+          { x: pos.x - room.center.x, y: pos.y - room.center.y },
+          project
+        ).toLowerCase() as typeof roomGateFacing;
+        break;
+      }
+    }
     return {
       id: room.id,
       name: room.name,
@@ -123,7 +155,7 @@ export const AiStudioModal: React.FC<AiStudioModalProps> = ({
       widthMm: room.widthMm,
       heightMm: room.heightMm,
       houseZone: getCompassZoneForPoint(room.center, project),
-      aheadWallCompass: compass.edges.top,
+      roomGateFacing,
     };
   }, [project, targetRoomId]);
 

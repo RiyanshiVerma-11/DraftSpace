@@ -324,6 +324,7 @@ export const aiApi = {
     roomType?: string;
     dimensionsLabel?: string;
     plotFacing?: 'north' | 'south' | 'east' | 'west';
+    roomGateFacing?: 'north' | 'south' | 'east' | 'west';
     aheadWallCompass?: 'north' | 'south' | 'east' | 'west';
     houseZone?: string;
     behindCameraDoor?: boolean;

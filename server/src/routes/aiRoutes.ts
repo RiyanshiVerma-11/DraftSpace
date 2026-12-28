@@ -604,6 +604,7 @@ aiRouter.post(
       roomType,
       dimensionsLabel,
       plotFacing,
+      roomGateFacing,
       aheadWallCompass,
       houseZone,
       behindCameraDoor,
@@ -616,6 +617,7 @@ aiRouter.post(
       roomType?: string;
       dimensionsLabel?: string;
       plotFacing?: string;
+      roomGateFacing?: string;
       aheadWallCompass?: string;
       houseZone?: string;
       behindCameraDoor?: boolean;
@@ -686,12 +688,14 @@ Return ONLY valid JSON:
       roomType ? `User room type: ${roomType}` : '',
       dimensionsLabel ? `Dimensions: ${dimensionsLabel}` : '',
       plotFacing ? `Plot facing: ${plotFacing}` : '',
-      aheadWallCompass
-        ? `Wall straight ahead in photo faces/sits at compass side: ${aheadWallCompass}`
-        : '',
+      roomGateFacing
+        ? `Photo taken standing at the room gate/door (${roomGateFacing}-facing gate behind camera, looking straight into the room)`
+        : aheadWallCompass
+          ? `Wall straight ahead in photo faces/sits at compass side: ${aheadWallCompass}`
+          : '',
       houseZone ? `Room location in house: ${houseZone}` : '',
       behindCameraDoor
-        ? 'Note: User indicated there is a room entry door behind/near the camera.'
+        ? 'Note: The room entry gate/door is behind the camera (photo taken from doorway).'
         : '',
       goalNotes ? `User preference: ${goalNotes}` : '',
     ]
