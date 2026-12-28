@@ -488,9 +488,11 @@ aiRouter.post('/render-room', async (req: AuthenticatedRequest, res: Response) =
 STRICTLY preserve the exact wall positions, door/window openings, camera perspective, and furniture layout. Add realistic daylight, warm ambient lighting, rich textures, plants, and crisp shadows. No text or watermarks.`;
 
   const models = [
+    'gemini-2.5-flash-image',
+    'gemini-3.1-flash-lite-image',
+    'gemini-3.1-flash-image',
+    'gemini-3.1-flash-image-preview',
     'gemini-2.5-flash-image-preview',
-    'gemini-2.0-flash-exp-image-generation',
-    'gemini-2.0-flash-preview-image-generation',
   ];
 
   let lastError = 'AI image rendering failed.';

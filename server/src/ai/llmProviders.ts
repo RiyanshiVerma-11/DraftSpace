@@ -19,7 +19,8 @@ export interface StructuredAiResult<T> {
 }
 
 function stripJsonFences(text: string): string {
-  const trimmed = text.trim();
+  const withoutThink = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const trimmed = withoutThink.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenced) return fenced[1].trim();
   const firstBrace = trimmed.indexOf('{');
@@ -44,10 +45,12 @@ export async function callGeminiJson<T>(opts: {
   secondaryImageDataUrl?: string;
 }): Promise<{ data: T; model: string }> {
   const models = [
+    'gemini-3.5-flash-lite',
+    'gemini-3.5-flash',
+    'gemini-3.1-flash-lite',
     'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
-    'gemini-2.0-flash',
-    'gemini-2.0-flash-lite',
+    'gemini-flash-lite-latest',
+    'gemini-flash-latest',
   ];
   const parts: Array<Record<string, unknown>> = [
     { text: `${opts.systemPrompt}\n\n${opts.userPrompt}` },
@@ -109,7 +112,13 @@ export async function callGeminiJson<T>(opts: {
     };
     const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
     const jsonText = stripJsonFences(rawText);
-    return { data: JSON.parse(jsonText) as T, model };
+    try {
+      return { data: JSON.parse(jsonText) as T, model };
+    } catch (parseErr) {
+      lastError =
+        parseErr instanceof Error ? parseErr.message : 'Invalid JSON from Gemini';
+      continue;
+    }
   }
 
   throw new Error(lastError);
@@ -124,15 +133,16 @@ export async function callGroqJson<T>(opts: {
 }): Promise<{ data: T; model: string }> {
   const models = opts.imageDataUrl
     ? [
+        'qwen/qwen3.8-27b',
         'meta-llama/llama-4-scout-17b-16e-instruct',
         'meta-llama/llama-4-maverick-17b-128e-instruct',
       ]
     : [
         'openai/gpt-oss-120b',
-        'llama-3.1-8b-instant',
-        'qwen/qwen3-32b',
-        'meta-llama/llama-4-scout-17b-16e-instruct',
+        'qwen/qwen3.8-27b',
+        'openai/gpt-oss-20b',
         'llama-3.3-70b-versatile',
+        'llama-3.1-8b-instant',
       ];
 
   const userContent: unknown = opts.imageDataUrl
@@ -183,7 +193,7 @@ export async function callGroqJson<T>(opts: {
         res.status === 404 ||
         res.status === 429 ||
         res.status >= 500 ||
-        /does not exist|do not have access|decommissioned|not found|not supported/i.test(
+        /does not exist|do not have access|decommissioned|not found|not supported|image|vision|content must be a string/i.test(
           lastError
         );
       if (modelMissing) {
@@ -197,7 +207,13 @@ export async function callGroqJson<T>(opts: {
     };
     const rawText = payload.choices?.[0]?.message?.content ?? '';
     const jsonText = stripJsonFences(rawText);
-    return { data: JSON.parse(jsonText) as T, model };
+    try {
+      return { data: JSON.parse(jsonText) as T, model };
+    } catch (parseErr) {
+      lastError =
+        parseErr instanceof Error ? parseErr.message : 'Invalid JSON from Groq';
+      continue;
+    }
   }
 
   throw new Error(lastError);
