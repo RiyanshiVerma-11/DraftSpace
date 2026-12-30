@@ -2,6 +2,44 @@
 
 DraftSpace is a full-stack interactive 2D CAD floor plan creator, live 3D walkthrough viewer, and architectural cost/ergonomics studio inspired by modern interior design platforms.
 
+![DraftSpace Synchronized 2D CAD and Real-Time 3D Cutaway Studio](docs/screenshots/studio-split.png)
+*Synchronized Split 2D CAD & Live 3D Cutaway Studio showing multi-room layouts, dimensions, solar arc, carved 3D Puja Mandir, furnishings, and real-time property inspector.*
+
+---
+
+## Application Showcase
+
+### 1. Interactive Landing Page & Project Workspace
+
+| Landing Page & Live Scaled Plot Preview | Saved Floor Plans Workspace |
+| :---: | :---: |
+| ![DraftSpace Landing Page](docs/screenshots/landing.png) | ![DraftSpace Projects Dashboard](docs/screenshots/dashboard.png) |
+| *Interactive 30×40 ft plot preview with solar arc, compass, and live usable-area metrics.* | *Workspace dashboard with scaled SVG thumbnails, search, JSON import, and AI creation actions.* |
+
+### 2. First-Person 3D Interior Walkthrough (`1.65m` Eye Level)
+
+![First-Person 3D Interior Walk](docs/screenshots/studio-3d-walk.png)
+*Eye-level 3D walkthrough (`Ultra` 96° FOV) looking toward the sculpted 3D Puja Mandir and kitchen, complete with live daylight shadows, on-screen Walk Pad, and dynamic sight-cone mini-map.*
+
+### 3. Live Budget-to-Design Optimizer (`₹ Lakhs`)
+
+![Budget-to-Design Live 3D Material Morphing](docs/screenshots/studio-3d-budget.png)
+*Drag the target budget across Economy, Standard, Premium, and Luxury Indian finish tiers to morph 3D floors, walls, and furniture materials in real time with savings deltas.*
+
+### 4. 3×3 Vastu Mandala, Room Swapping & NBC India 2016 Auditor
+
+![2D CAD with Vastu Mandala and NBC Compliance](docs/screenshots/studio-vastu-nbc.png)
+*2D CAD viewport with the 3×3 Vastu Mandala overlay, room `'i'` Vastu guide badge, Hold & Drag room swapping, and the NBC India 2016 compliance auditor dock.*
+
+### 5. AI Studio & Room Photo Vastu Advisor
+
+| Prompt-to-Floor-Plan (Gemini & Groq) | Room Photo Vastu Orientation Advisor |
+| :---: | :---: |
+| ![AI Studio Prompt-to-Floor-Plan](docs/screenshots/studio-ai-studio.png) | ![Room Photo Vastu Advisor](docs/screenshots/studio-room-photo.png) |
+| *Generate Vastu-aligned layouts from natural-language prompts with Gemini + Groq fallback or local CAD.* | *Upload a room photo, specify room gate facing with live compass alignment, and auto-arrange furniture.* |
+
+---
+
 ## Features
 
 - **Parametric Plot Setup & Multi-Unit Precision**
@@ -94,4 +132,5 @@ npm test
 
 - `client/` — React + TypeScript UI, 2D Canvas CAD engine, Three.js 3D viewport, parametric generators, estimators, and exporters
 - `server/` — Express API for authentication, floor plan persistence, public sharing, and Gemini/Groq AI endpoints
+- `docs/screenshots/` — Real application screenshots captured from the live frontend
 - `plan/` — Numerically ordered local roadmap docs (`00_master_roadmap.md`, `01_first_step.md`–`28_twentyeighth_step.md`, gitignored locally)
