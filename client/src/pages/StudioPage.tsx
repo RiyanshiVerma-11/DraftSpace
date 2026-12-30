@@ -32,6 +32,7 @@ export const StudioPage: React.FC = () => {
   const {
     project,
     viewMode,
+    setViewMode,
     activeSmartPanel,
     setActiveSmartPanel,
     saveStatus,
@@ -41,6 +42,8 @@ export const StudioPage: React.FC = () => {
     setTool,
     updateConfig,
     renameProject,
+    undo,
+    redo,
   } = useStudioStore();
 
   const [loading, setLoading] = useState(true);
@@ -182,9 +185,26 @@ export const StudioPage: React.FC = () => {
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       const k = e.key.toLowerCase();
+      const curViewMode = useStudioStore.getState().viewMode;
+      const needs2D = k === 'w' || k === 's' || k === 'b' || k === 'm';
+      if (curViewMode === '3d' && needs2D) {
+        setViewMode('split');
+      }
       if (k === 'v') setTool('select');
       else if (k === 'w') setTool('wall');
       else if (k === 's') setTool('shape');
@@ -200,7 +220,7 @@ export const StudioPage: React.FC = () => {
 
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [setTool, performSave]);
+  }, [setTool, setViewMode, performSave, undo, redo]);
 
   if (loading) {
     return (
@@ -251,7 +271,7 @@ export const StudioPage: React.FC = () => {
           onChangeShapeDims={setShapeDims}
           mepSubMode={mepSubMode}
           onChangeMepSubMode={setMepSubMode}
-          smartOnly={viewMode === '3d'}
+          viewMode={viewMode}
           activeSmartPanel={activeSmartPanel}
           onToggleSmartPanel={(panel) =>
             setActiveSmartPanel(activeSmartPanel === panel ? null : panel)
@@ -265,7 +285,7 @@ export const StudioPage: React.FC = () => {
           {viewMode === '2d' && (
             <Canvas2DViewport shapeDims={shapeDims} mepSubMode={mepSubMode} />
           )}
-          {viewMode === '3d' && <Scene3DView project={project} />}
+          {viewMode === '3d' && <Scene3DView project={project} editable />}
           {viewMode === 'split' && (
             <div className="flex h-full w-full overflow-hidden">
               <div
@@ -307,7 +327,7 @@ export const StudioPage: React.FC = () => {
                   draggingSplit ? 'pointer-events-none select-none' : ''
                 }`}
               >
-                <Scene3DView project={project} compact />
+                <Scene3DView project={project} compact editable />
               </div>
             </div>
           )}

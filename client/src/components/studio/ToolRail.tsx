@@ -62,7 +62,17 @@ interface ToolRailProps {
   activeSmartPanel?: SmartPanelId | null;
   onToggleSmartPanel?: (panel: SmartPanelId) => void;
   smartOnly?: boolean;
+  viewMode?: '2d' | 'split' | '3d';
 }
+
+const TOOLS_3D_CAPABLE = new Set<StudioTool>([
+  'select',
+  'opening',
+  'furniture',
+  'pillar',
+  'mep',
+  'pan',
+]);
 
 const TOOLS: Array<{
   id: StudioTool;
@@ -144,11 +154,13 @@ export const ToolRail: React.FC<ToolRailProps> = ({
   activeSmartPanel = null,
   onToggleSmartPanel,
   smartOnly = false,
+  viewMode = 'split',
 }) => {
   const {
     project,
     activeTool,
     setTool,
+    setViewMode,
     drawWallRole,
     setDrawWallRole,
     wallChainMode,
@@ -173,6 +185,12 @@ export const ToolRail: React.FC<ToolRailProps> = ({
     setActiveMepType,
     activeMepRunType,
     setActiveMepRunType,
+    autoWireOnMepEdit,
+    setAutoWireOnMepEdit,
+    lastMepRouteReport,
+    autoRouteElectricalLayout,
+    autoRoutePlumbingLayout,
+    clearAutoMepRoutes,
     addTracedWalls,
     calibratingBlueprint,
     setCalibratingBlueprint,
@@ -192,14 +210,21 @@ export const ToolRail: React.FC<ToolRailProps> = ({
   const unit = project.config.unit;
   const unitShort = UNIT_SHORT[unit];
 
+  const is3DOnly = viewMode === '3d';
   const showDrawer =
-    activeTool === 'wall' ||
-    activeTool === 'shape' ||
-    activeTool === 'opening' ||
-    activeTool === 'furniture' ||
-    activeTool === 'pillar' ||
-    activeTool === 'mep' ||
-    activeTool === 'blueprint';
+    (!is3DOnly &&
+      (activeTool === 'wall' ||
+        activeTool === 'shape' ||
+        activeTool === 'opening' ||
+        activeTool === 'furniture' ||
+        activeTool === 'pillar' ||
+        activeTool === 'mep' ||
+        activeTool === 'blueprint')) ||
+    (is3DOnly &&
+      (activeTool === 'opening' ||
+        activeTool === 'furniture' ||
+        activeTool === 'pillar' ||
+        activeTool === 'mep'));
 
   const handleUploadBlueprint = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -237,20 +262,37 @@ export const ToolRail: React.FC<ToolRailProps> = ({
           TOOLS.map((t) => {
             const Icon = t.icon;
             const active = activeTool === t.id;
+            const supportedIn3D = TOOLS_3D_CAPABLE.has(t.id);
             return (
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setTool(t.id)}
-                title={`${t.label} (${t.shortcut})`}
-                className={`flex w-12 sm:w-[58px] flex-col items-center gap-0.5 rounded-lg py-1 text-[8.5px] sm:text-[9.5px] leading-tight font-semibold transition ${
+                onClick={() => {
+                  if (is3DOnly && !supportedIn3D) {
+                    setViewMode('split');
+                  }
+                  setTool(t.id);
+                }}
+                title={
+                  is3DOnly && !supportedIn3D
+                    ? `${t.label} (${t.shortcut}) — Opens Split 2D+3D view`
+                    : `${t.label} (${t.shortcut})`
+                }
+                className={`relative flex w-12 sm:w-[58px] flex-col items-center gap-0.5 rounded-lg py-1 text-[8.5px] sm:text-[9.5px] leading-tight font-semibold transition ${
                   active
                     ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                    : is3DOnly && !supportedIn3D
+                      ? 'text-slate-400 hover:bg-white hover:text-slate-700'
+                      : 'text-slate-600 hover:bg-white hover:text-slate-900'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
                 <span className="whitespace-nowrap">{t.label}</span>
+                {is3DOnly && !supportedIn3D && (
+                  <span className="absolute right-1 top-0.5 text-[7px] font-bold text-slate-400">
+                    2D
+                  </span>
+                )}
               </button>
             );
           })}
@@ -816,9 +858,72 @@ export const ToolRail: React.FC<ToolRailProps> = ({
                   Smart Electrical &amp; Plumbing
                 </h3>
                 <p className="mt-1 text-[11px] text-slate-500">
-                  Place switches, lights, ACs, water lines &amp; drain shafts; counts
-                  feed directly into BOQ.
+                  Place switchboards &amp; wet fixtures; auto-route conduits and
+                  exterior drainage lines in one click.
                 </p>
+              </div>
+
+              {/* Smart Auto-MEP Panel */}
+              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold tracking-wider text-slate-600 uppercase">
+                    Auto-Routing
+                  </span>
+                  <label className="flex cursor-pointer items-center gap-1 text-[10px] font-semibold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={autoWireOnMepEdit}
+                      onChange={(e) => setAutoWireOnMepEdit(e.target.checked)}
+                      className="h-3 w-3 accent-amber-600"
+                    />
+                    <span>Live Auto-Wire</span>
+                  </label>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => autoRouteElectricalLayout()}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-2xs transition hover:bg-amber-700 cursor-pointer"
+                >
+                  <Zap className="h-3.5 w-3.5" />
+                  <span>Auto-Wire Switchboards</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => autoRoutePlumbingLayout()}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-sky-700 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-2xs transition hover:bg-sky-800 cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Auto-Route Exterior Plumbing</span>
+                </button>
+
+                {((project.mepRuns ?? []).some((r) => r.autoGenerated) ||
+                  (project.mepItems ?? []).some((m) => m.autoGenerated)) && (
+                  <button
+                    type="button"
+                    onClick={() => clearAutoMepRoutes()}
+                    className="w-full text-center text-[10px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer"
+                  >
+                    Clear auto-generated routes
+                  </button>
+                )}
+
+                {lastMepRouteReport && (
+                  <div className="space-y-1 rounded-lg border border-slate-200 bg-white p-2 text-[10.5px] text-slate-700">
+                    <div className="font-semibold text-slate-900">
+                      {lastMepRouteReport.message}
+                    </div>
+                    {lastMepRouteReport.warnings.map((w, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded border border-amber-200 bg-amber-50 px-1.5 py-1 text-[10px] text-amber-900"
+                      >
+                        {w}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
@@ -859,6 +964,7 @@ export const ToolRail: React.FC<ToolRailProps> = ({
                           ['ceiling-light', '☀', 'Ceiling Light'],
                           ['ac-unit', 'AC', 'Split AC Unit'],
                           ['power-socket', '⚡', '16A Power Socket'],
+                          ['distribution-board', 'DB', 'Main DB / MCB Box'],
                         ] as Array<[MepItemType, string, string]>
                       ).map(([type, tag, label]) => (
                         <button

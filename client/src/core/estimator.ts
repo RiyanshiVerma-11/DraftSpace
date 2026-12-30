@@ -29,6 +29,7 @@ export interface OpeningBoqRow {
 }
 
 export interface MepBoqSummary {
+  distributionBoards: number;
   switchboards: number;
   ceilingLights: number;
   acUnits: number;
@@ -225,6 +226,7 @@ export function computeProjectBoq(project: FloorPlanProject): ProjectBoqReport {
   const mepItems = project.mepItems ?? [];
   const mepRuns = project.mepRuns ?? [];
   const mep: MepBoqSummary = {
+    distributionBoards: mepItems.filter((m) => m.type === 'distribution-board').length,
     switchboards: mepItems.filter((m) => m.type === 'switchboard').length,
     ceilingLights: mepItems.filter((m) => m.type === 'ceiling-light').length,
     acUnits: mepItems.filter((m) => m.type === 'ac-unit').length,
@@ -384,10 +386,10 @@ export function computeBoqCostBreakdown(
     {
       id: 'mep-switchboards',
       label: 'MEP Switchboards & Panels',
-      quantityLabel: `${report.mep.switchboards} nos`,
+      quantityLabel: `${report.mep.switchboards + report.mep.distributionBoards} nos`,
       rate: rates.switchboardUnit,
       unitLabel: '/ unit',
-      amount: report.mep.switchboards * rates.switchboardUnit,
+      amount: (report.mep.switchboards + report.mep.distributionBoards) * rates.switchboardUnit,
     },
     {
       id: 'mep-lights-sockets',

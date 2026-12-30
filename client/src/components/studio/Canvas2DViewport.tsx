@@ -557,17 +557,7 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
         spaceHeldRef.current = true;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-        e.preventDefault();
-        redo();
-        return;
-      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       // Direct numeric input while drawing a wall!
       if (activeTool === 'wall' && wallStart && project) {

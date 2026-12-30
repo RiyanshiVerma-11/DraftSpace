@@ -35,6 +35,11 @@ import {
   sub,
 } from '../core/geometry.ts';
 import { generateBoundaryWalls } from '../core/plotGenerator.ts';
+import {
+  autoRouteElectrical,
+  autoRoutePlumbing,
+  type MepAutoRouteResult,
+} from '../core/mepAutoRouter.ts';
 import { detectRooms, getRoomFill } from '../core/roomDetector.ts';
 import { resizeRoomByDimensions } from '../core/roomResize.ts';
 import {
@@ -251,6 +256,12 @@ interface StudioState {
   showVastuGrid: boolean;
   showMepLayer: boolean;
   showBelowGhost: boolean;
+  autoWireOnMepEdit: boolean;
+  lastMepRouteReport: {
+    kind: 'electrical' | 'plumbing';
+    message: string;
+    warnings: string[];
+  } | null;
   activeMepType: MepItemType;
   activeMepRunType: MepRunType;
   selectedMepId: string | null;
@@ -259,6 +270,10 @@ interface StudioState {
   toggleVastuGrid: () => void;
   toggleMepLayer: () => void;
   toggleBelowGhost: () => void;
+  setAutoWireOnMepEdit: (enabled: boolean) => void;
+  autoRouteElectricalLayout: () => MepAutoRouteResult | null;
+  autoRoutePlumbingLayout: () => MepAutoRouteResult | null;
+  clearAutoMepRoutes: () => void;
   setActiveMepType: (t: MepItemType) => void;
   setActiveMepRunType: (t: MepRunType) => void;
   selectMep: (id: string | null) => void;
@@ -426,6 +441,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   showVastuGrid: false,
   showMepLayer: false,
   showBelowGhost: true,
+  autoWireOnMepEdit: true,
+  lastMepRouteReport: null,
   activeMepType: 'switchboard',
   activeMepRunType: 'electrical-conduit',
   gridEnabled: true,
@@ -477,6 +494,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       swapPickSourceRoomId: null,
       selectedMepId: null,
       selectedMepRunId: null,
+      lastMepRouteReport: null,
       calibratingBlueprint: false,
       saveStatus: 'saved',
     });
@@ -1368,6 +1386,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         swapPickSourceRoomId: null,
         selectedMepId: null,
         selectedMepRunId: null,
+        lastMepRouteReport: null,
         project: {
           ...s.project,
           floors: nextFloors,
@@ -1400,6 +1419,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         swapPickSourceRoomId: null,
         selectedMepId: null,
         selectedMepRunId: null,
+        lastMepRouteReport: null,
         project: {
           ...synced,
           activeFloorIndex: index,
@@ -1449,6 +1469,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         selectedPillarId: null,
         selectedMepId: null,
         selectedMepRunId: null,
+        lastMepRouteReport: null,
         project: {
           ...s.project,
           floors: nextFloors,
@@ -1594,6 +1615,79 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   toggleVastuGrid: () => set((s) => ({ showVastuGrid: !s.showVastuGrid })),
   toggleMepLayer: () => set((s) => ({ showMepLayer: !s.showMepLayer })),
   toggleBelowGhost: () => set((s) => ({ showBelowGhost: !s.showBelowGhost })),
+  setAutoWireOnMepEdit: (enabled) => set({ autoWireOnMepEdit: enabled }),
+
+  autoRouteElectricalLayout: () => {
+    const s = get();
+    if (!s.project) return null;
+    const res = autoRouteElectrical(s.project);
+    const hist = pushPast(s);
+    const lenM = (res.stats.totalAddedLengthMm / 1000).toFixed(1);
+    const message =
+      res.stats.switchboardsConnected > 0 || res.stats.fixturesConnected > 0
+        ? `Wired ${res.stats.switchboardsConnected} switchboard(s) across ${res.stats.roomsWired} room(s) & ${res.stats.fixturesConnected} fixture(s) (${lenM} m conduit)`
+        : res.warnings[0] ?? 'No switchboards found to wire.';
+
+    set({
+      ...hist,
+      showMepLayer: true,
+      lastMepRouteReport: {
+        kind: 'electrical',
+        message,
+        warnings: res.stats.switchboardsConnected > 0 ? res.warnings : [],
+      },
+      project: applyFloorPatch(s.project, {
+        mepItems: res.mepItems,
+        mepRuns: res.mepRuns,
+      }),
+      saveStatus: 'dirty',
+    });
+    return res;
+  },
+
+  autoRoutePlumbingLayout: () => {
+    const s = get();
+    if (!s.project) return null;
+    const res = autoRoutePlumbing(s.project);
+    const hist = pushPast(s);
+    const lenM = (res.stats.totalAddedLengthMm / 1000).toFixed(1);
+    const message =
+      res.stats.wetRoomsRouted > 0 || res.stats.fixturesConnected > 0
+        ? `Routed ${res.stats.wetRoomsRouted} wet room(s) & ${res.stats.fixturesConnected} plumbing point(s) to exterior drain shaft(s) (${lenM} m pipe)`
+        : res.warnings[0] ?? 'No bathrooms, kitchens, or plumbing points found.';
+
+    set({
+      ...hist,
+      showMepLayer: true,
+      lastMepRouteReport: {
+        kind: 'plumbing',
+        message,
+        warnings: res.stats.wetRoomsRouted > 0 ? res.warnings : [],
+      },
+      project: applyFloorPatch(s.project, {
+        mepItems: res.mepItems,
+        mepRuns: res.mepRuns,
+      }),
+      saveStatus: 'dirty',
+    });
+    return res;
+  },
+
+  clearAutoMepRoutes: () =>
+    set((s) => {
+      if (!s.project) return s;
+      const hist = pushPast(s);
+      return {
+        ...hist,
+        lastMepRouteReport: null,
+        project: applyFloorPatch(s.project, {
+          mepItems: (s.project.mepItems ?? []).filter((m) => !m.autoGenerated),
+          mepRuns: (s.project.mepRuns ?? []).filter((r) => !r.autoGenerated),
+        }),
+        saveStatus: 'dirty',
+      };
+    }),
+
   setActiveMepType: (t) =>
     set({ activeMepType: t, showMepLayer: true }),
   setActiveMepRunType: (t) =>
@@ -1627,6 +1721,23 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       const hist = pushPast(s);
       const created: MepItem = { ...item, id: createWallId('mep') };
       const prev = s.project.mepItems ?? [];
+      let nextProject = applyFloorPatch(s.project, { mepItems: [...prev, created] });
+      let nextReport = s.lastMepRouteReport;
+
+      if (s.autoWireOnMepEdit && created.system === 'electrical') {
+        const res = autoRouteElectrical(nextProject);
+        nextProject = applyFloorPatch(nextProject, {
+          mepItems: res.mepItems,
+          mepRuns: res.mepRuns,
+        });
+        const lenM = (res.stats.totalAddedLengthMm / 1000).toFixed(1);
+        nextReport = {
+          kind: 'electrical',
+          message: `Auto-wired ${res.stats.switchboardsConnected} switchboard(s) across ${res.stats.roomsWired} room(s) & ${res.stats.fixturesConnected} fixture(s) (${lenM} m conduit)`,
+          warnings: res.warnings,
+        };
+      }
+
       return {
         ...hist,
         showMepLayer: true,
@@ -1637,7 +1748,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         selectedFurnitureId: null,
         selectedRoomId: null,
         selectedPillarId: null,
-        project: applyFloorPatch(s.project, { mepItems: [...prev, created] }),
+        lastMepRouteReport: nextReport,
+        project: nextProject,
         saveStatus: 'dirty',
       };
     }),
@@ -1646,10 +1758,25 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set((s) => {
       if (!s.project) return s;
       const prev = s.project.mepItems ?? [];
+      const movedItem = prev.find((m) => m.id === id);
+      let nextProject = applyFloorPatch(s.project, {
+        mepItems: prev.map((m) => (m.id === id ? { ...m, x, y } : m)),
+      });
+
+      if (
+        s.autoWireOnMepEdit &&
+        movedItem?.system === 'electrical' &&
+        (nextProject.mepRuns ?? []).some((r) => r.autoGenerated && r.type === 'electrical-conduit')
+      ) {
+        const res = autoRouteElectrical(nextProject);
+        nextProject = applyFloorPatch(nextProject, {
+          mepItems: res.mepItems,
+          mepRuns: res.mepRuns,
+        });
+      }
+
       return {
-        project: applyFloorPatch(s.project, {
-          mepItems: prev.map((m) => (m.id === id ? { ...m, x, y } : m)),
-        }),
+        project: nextProject,
         saveStatus: 'dirty',
       };
     }),
@@ -1673,12 +1800,38 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       if (!s.project) return s;
       const hist = pushPast(s);
       const prev = s.project.mepItems ?? [];
+      const target = prev.find((m) => m.id === id);
+      let nextProject = applyFloorPatch(s.project, {
+        mepItems: prev.filter((m) => m.id !== id),
+      });
+      let nextReport = s.lastMepRouteReport;
+
+      if (
+        s.autoWireOnMepEdit &&
+        target?.system === 'electrical' &&
+        (nextProject.mepRuns ?? []).some((r) => r.autoGenerated && r.type === 'electrical-conduit')
+      ) {
+        const res = autoRouteElectrical(nextProject);
+        nextProject = applyFloorPatch(nextProject, {
+          mepItems: res.mepItems,
+          mepRuns: res.mepRuns,
+        });
+        const lenM = (res.stats.totalAddedLengthMm / 1000).toFixed(1);
+        nextReport =
+          res.stats.switchboardsConnected > 0
+            ? {
+                kind: 'electrical',
+                message: `Auto-wired ${res.stats.switchboardsConnected} switchboard(s) across ${res.stats.roomsWired} room(s) (${lenM} m conduit)`,
+                warnings: res.warnings,
+              }
+            : null;
+      }
+
       return {
         ...hist,
         selectedMepId: s.selectedMepId === id ? null : s.selectedMepId,
-        project: applyFloorPatch(s.project, {
-          mepItems: prev.filter((m) => m.id !== id),
-        }),
+        lastMepRouteReport: nextReport,
+        project: nextProject,
         saveStatus: 'dirty',
       };
     }),
@@ -1751,6 +1904,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         selectedPillarId: null,
         selectedMepId: null,
         selectedMepRunId: null,
+        lastMepRouteReport: null,
         project: applyFloorPatch(
           s.project,
           {
@@ -1818,6 +1972,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         swapPickSourceRoomId: null,
         selectedMepId: null,
         selectedMepRunId: null,
+        lastMepRouteReport: null,
         saveStatus: 'dirty',
       };
     }),
@@ -1842,6 +1997,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         swapPickSourceRoomId: null,
         selectedMepId: null,
         selectedMepRunId: null,
+        lastMepRouteReport: null,
         saveStatus: 'dirty',
       };
     }),

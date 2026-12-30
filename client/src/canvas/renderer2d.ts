@@ -2760,7 +2760,16 @@ function drawMepSymbol2D(
   ctx.strokeStyle = stroke;
   ctx.lineWidth = selected ? 2.2 : 1.6;
 
-  if (item.type === 'switchboard') {
+  if (item.type === 'distribution-board') {
+    ctx.fillStyle = selected ? '#DBEAFE' : '#1E293B';
+    ctx.fillRect(-12, -8, 24, 16);
+    ctx.strokeRect(-12, -8, 24, 16);
+    ctx.fillStyle = '#F59E0B';
+    ctx.font = '800 8.5px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('DB', 0, 0.5);
+  } else if (item.type === 'switchboard') {
     ctx.fillRect(-10, -7, 20, 14);
     ctx.strokeRect(-10, -7, 20, 14);
     ctx.fillStyle = stroke;

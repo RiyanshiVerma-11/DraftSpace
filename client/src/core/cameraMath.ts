@@ -300,3 +300,156 @@ export function computeDefaultWalkPose(
 
   return { x, y: 1.65, z, yaw, pitch: -0.04 };
 }
+
+export interface OrbitCameraSlidersState {
+  azimuthDeg: number;
+  polarDeg: number;
+  radiusM: number;
+  panXRatio: number;
+  panZRatio: number;
+}
+
+export interface Orbit3DBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  minRadius: number;
+  maxRadius: number;
+}
+
+export const MIN_ORBIT_POLAR_DEG = 10;
+export const MAX_ORBIT_POLAR_DEG = 86;
+
+function clampNum(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+export function normalizeAngleDeg360(deg: number): number {
+  return ((deg % 360) + 360) % 360;
+}
+
+export function getOrbit3DBounds(plotW: number, plotL: number): Orbit3DBounds {
+  const safeW = Math.max(2, plotW);
+  const safeL = Math.max(2, plotL);
+  const maxSpan = Math.max(safeW, safeL, 6);
+  const margin = Math.max(2.5, maxSpan * 0.45);
+  return {
+    minX: -margin,
+    maxX: safeW + margin,
+    minZ: -margin,
+    maxZ: safeL + margin,
+    minRadius: Math.max(1.5, maxSpan * 0.18),
+    maxRadius: Math.max(14, maxSpan * 2.6),
+  };
+}
+
+/**
+ * Maps local pixel coordinates inside a `preserveAspectRatio="xMidYMid meet"`
+ * SVG mini-map element back to floor-plan world coordinates in millimeters.
+ */
+export function mapMiniMapClickToWorldMm(
+  localX: number,
+  localY: number,
+  boxW: number,
+  boxH: number,
+  viewBox: { x: number; y: number; w: number; h: number }
+): Point2D {
+  const safeW = Math.max(1, boxW);
+  const safeH = Math.max(1, boxH);
+  const scale = Math.min(safeW / Math.max(1, viewBox.w), safeH / Math.max(1, viewBox.h));
+  const drawnW = viewBox.w * scale;
+  const drawnH = viewBox.h * scale;
+  const offsetX = (safeW - drawnW) / 2;
+  const offsetY = (safeH - drawnH) / 2;
+
+  return {
+    x: viewBox.x + (localX - offsetX) / scale,
+    y: viewBox.y + (localY - offsetY) / scale,
+  };
+}
+
+/**
+ * Shifts the 3D Orbit camera target & position horizontally onto a clicked
+ * floor-plan world point (in mm), preserving current rotation, tilt, and zoom.
+ */
+export function computeOrbitFocusOnPoint(
+  worldPtMm: Point2D,
+  camPos: [number, number, number],
+  target: [number, number, number],
+  plotW: number,
+  plotL: number
+): { pos: [number, number, number]; target: [number, number, number] } {
+  const bounds = getOrbit3DBounds(plotW, plotL);
+  const nextTx = clampNum(worldPtMm.x * 0.001, bounds.minX, bounds.maxX);
+  const nextTz = clampNum(worldPtMm.y * 0.001, bounds.minZ, bounds.maxZ);
+  const dx = nextTx - target[0];
+  const dz = nextTz - target[2];
+
+  return {
+    pos: [camPos[0] + dx, camPos[1], camPos[2] + dz],
+    target: [nextTx, target[1], nextTz],
+  };
+}
+
+export function computeOrbitSlidersFromPose(
+  camPos: [number, number, number],
+  target: [number, number, number],
+  plotW: number,
+  plotL: number
+): OrbitCameraSlidersState {
+  const bounds = getOrbit3DBounds(plotW, plotL);
+  const dx = camPos[0] - target[0];
+  const dy = camPos[1] - target[1];
+  const dz = camPos[2] - target[2];
+
+  const radius = Math.max(0.5, Math.hypot(dx, dy, dz));
+  const polarRad = Math.acos(clampNum(dy / radius, -1, 1));
+  const azimuthRad = Math.atan2(dx, dz);
+
+  return {
+    azimuthDeg: Math.round(normalizeAngleDeg360((azimuthRad * 180) / Math.PI)),
+    polarDeg: Math.round(
+      clampNum((polarRad * 180) / Math.PI, MIN_ORBIT_POLAR_DEG, MAX_ORBIT_POLAR_DEG)
+    ),
+    radiusM: Number(clampNum(radius, bounds.minRadius, bounds.maxRadius).toFixed(2)),
+    panXRatio: clampNum(
+      (target[0] - bounds.minX) / Math.max(0.1, bounds.maxX - bounds.minX),
+      0,
+      1
+    ),
+    panZRatio: clampNum(
+      (target[2] - bounds.minZ) / Math.max(0.1, bounds.maxZ - bounds.minZ),
+      0,
+      1
+    ),
+  };
+}
+
+export function computeOrbitPoseFromSliders(
+  sliders: OrbitCameraSlidersState,
+  targetY: number,
+  plotW: number,
+  plotL: number
+): { pos: [number, number, number]; target: [number, number, number] } {
+  const bounds = getOrbit3DBounds(plotW, plotL);
+  const azRad = (normalizeAngleDeg360(sliders.azimuthDeg) * Math.PI) / 180;
+  const polRad =
+    (clampNum(sliders.polarDeg, MIN_ORBIT_POLAR_DEG, MAX_ORBIT_POLAR_DEG) * Math.PI) /
+    180;
+  const radius = clampNum(sliders.radiusM, bounds.minRadius, bounds.maxRadius);
+
+  const tx = bounds.minX + clampNum(sliders.panXRatio, 0, 1) * (bounds.maxX - bounds.minX);
+  const tz = bounds.minZ + clampNum(sliders.panZRatio, 0, 1) * (bounds.maxZ - bounds.minZ);
+  const ty = clampNum(targetY, 0, 12);
+
+  const horizR = radius * Math.sin(polRad);
+  const cx = tx + horizR * Math.sin(azRad);
+  const cy = ty + radius * Math.cos(polRad);
+  const cz = tz + horizR * Math.cos(azRad);
+
+  return {
+    pos: [cx, cy, cz],
+    target: [tx, ty, tz],
+  };
+}
