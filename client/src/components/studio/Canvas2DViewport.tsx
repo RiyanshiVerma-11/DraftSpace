@@ -1751,7 +1751,7 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
             project.walls,
             d.origOpening.widthMm,
             camera.zoomPxPerMm,
-            snapEnabled && !e.shiftKey
+            false
           );
           if (match.wall) {
             previewMoveOpening(
@@ -1918,7 +1918,7 @@ export const Canvas2DViewport: React.FC<Canvas2DViewportProps> = ({
             project.walls,
             activeDrag.origOpening.widthMm,
             camera.zoomPxPerMm,
-            snapEnabled && !e.shiftKey
+            false
           );
           if (match.wall) {
             commitOpeningMove(
