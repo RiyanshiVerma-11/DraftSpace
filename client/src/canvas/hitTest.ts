@@ -241,7 +241,7 @@ export function findWallForOpeningDrag(
   walls: WallSegment[],
   openingWidthMm: number,
   zoomPxPerMm: number,
-  snapEnabled = true
+  snapToMidpoint = false
 ): OpeningDragWallMatch {
   const tolMm = Math.max(420, 32 / Math.max(zoomPxPerMm, 0.004));
   let bestValid: { wall: WallSegment; d: number; t: number; len: number } | null =
@@ -281,7 +281,7 @@ export function findWallForOpeningDrag(
     let rawT = bestValid.t;
     let snappedToMidpoint = false;
     const midSnapMm = Math.max(90, 10 / Math.max(zoomPxPerMm, 0.004));
-    if (snapEnabled && Math.abs(rawT - 0.5) * bestValid.len <= midSnapMm) {
+    if (snapToMidpoint && Math.abs(rawT - 0.5) * bestValid.len <= midSnapMm) {
       rawT = 0.5;
       snappedToMidpoint = true;
     }

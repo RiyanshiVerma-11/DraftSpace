@@ -141,10 +141,33 @@ describe('Movable Doors & Openings Across Walls', () => {
     });
   });
 
-  it('finds target walls across the plan, snaps to midpoint, clamps corners, and rejects dividers or too-short walls', () => {
+  it('finds target walls across the plan, allows free off-center placement by default, supports optional midpoint snap, clamps corners, and rejects dividers or too-short walls', () => {
     const proj = buildOpeningTestProject();
 
-    // Drag onto right boundary wall (split at y=3000 -> upper half midpoint is y=1500) -> snaps cleanly to 0.5
+    // Free drag (default): places window/door smoothly near center without locking to 0.5
+    const freeMatch = findWallForOpeningDrag(
+      { x: 5880, y: 1480 },
+      proj.walls,
+      900,
+      0.05
+    );
+    expect(freeMatch.wall).not.toBeNull();
+    expect(freeMatch.wall!.role).toBe('boundary');
+    expect(freeMatch.snappedToMidpoint).toBe(false);
+    expect(freeMatch.offsetRatio).toBeCloseTo(1480 / 3000, 4);
+
+    // Wide window at zoomed-out scale (previously trapped at 0.5 by ±500mm dead zone)
+    const wideWinFree = findWallForOpeningDrag(
+      { x: 5880, y: 1200 },
+      proj.walls,
+      1828.8,
+      0.02
+    );
+    expect(wideWinFree.wall).not.toBeNull();
+    expect(wideWinFree.snappedToMidpoint).toBe(false);
+    expect(wideWinFree.offsetRatio).toBeCloseTo(1200 / 3000, 4);
+
+    // Explicit opt-in midpoint snap still snaps cleanly to 0.5
     const rightMatch = findWallForOpeningDrag(
       { x: 5880, y: 1480 },
       proj.walls,
